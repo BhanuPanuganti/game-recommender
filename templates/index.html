@@ -1,0 +1,1052 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GameMatch — Steam Recommender</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700;800&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg:      #080a0e;
+      --surf:    #111318;
+      --card:    #161a22;
+      --card2:   #1c2130;
+      --bdr:     #252b3a;
+      --acc:     #5db8f0;
+      --acc2:    #3d9ad4;
+      --acc-dim: rgba(93,184,240,0.12);
+      --gold:    #d4a84b;
+      --muted:   #7a8699;
+      --text:    #e4e8f2;
+      --text2:   #b8c0d0;
+      --green:   #4caf82;
+      --orange:  #e0935a;
+      --red:     #df5f5f;
+      --r:       8px;
+      --fh:      'Barlow Condensed', sans-serif;
+      --fb:      'DM Sans', sans-serif;
+    }
+    html { scroll-behavior: smooth; }
+    body { font-family: var(--fb); background: var(--bg); color: var(--text); min-height: 100vh; overflow-x: hidden; }
+
+    body::before {
+      content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+      background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+    }
+
+    /* ── Top bar ── */
+    .bar {
+      position: sticky; top: 0; z-index: 100;
+      background: rgba(8,10,14,.9); backdrop-filter: blur(20px);
+      border-bottom: 1px solid rgba(93,184,240,0.08);
+      height: 60px; padding: 0 2rem;
+      display: flex; align-items: center; gap: 2rem;
+    }
+    .logo { font-family: var(--fh); font-size: 1.5rem; font-weight: 800; letter-spacing: .12em; white-space: nowrap; flex-shrink: 0; text-transform: uppercase; }
+    .logo span { color: var(--acc); }
+    .logo-dot { width: 6px; height: 6px; background: var(--acc); border-radius: 50%; display: inline-block; margin-left: 3px; vertical-align: middle; animation: pulse 2s ease-in-out infinite; }
+    @keyframes pulse { 0%,100%{opacity:1;} 50%{opacity:.4;} }
+
+    /* ── Tabs ── */
+    .tabs { display: flex; gap: 4px; flex-shrink: 0; }
+    .tab {
+      padding: .35rem .9rem; background: none; border: 1px solid transparent;
+      border-radius: 5px; color: var(--muted); font-family: var(--fh); font-weight: 600;
+      font-size: .9rem; letter-spacing: .04em; text-transform: uppercase;
+      cursor: pointer; transition: all .2s ease; white-space: nowrap;
+    }
+    .tab:hover { color: var(--text2); background: rgba(255,255,255,0.03); }
+    .tab.on { color: var(--acc); background: var(--acc-dim); border-color: rgba(93,184,240,.2); }
+
+    /* ── Engine stats ── */
+    .engine-stats { font-size: .75rem; color: var(--muted); border-left: 1px solid var(--bdr); padding-left: 1.5rem; margin-left: auto; display: flex; gap: 16px; flex-shrink: 0; }
+    .engine-stats b { color: var(--acc); font-weight: 600; }
+
+    /* ── Hero ── */
+    .hero { display: none; position: relative; overflow: hidden; border-bottom: 1px solid var(--bdr); }
+    .hero.on { display: block; }
+    .hero-bg { position: absolute; inset: 0; background-size: cover; background-position: center top; filter: blur(35px) brightness(.2) saturate(.7); transform: scale(1.15); }
+    .hero-inner { position: relative; z-index: 2; max-width: 1200px; margin: 0 auto; padding: 3rem 2rem; display: flex; gap: 2.5rem; align-items: flex-start; }
+    .hero-img { width: 300px; flex-shrink: 0; border-radius: var(--r); overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.85); border: 1px solid rgba(255,255,255,0.06); }
+    .hero-img img { width: 100%; display: block; }
+
+    /* Clickable hero poster — opens searched game on Steam */
+    .hero-img-link { display: block; position: relative; cursor: pointer; }
+    .hero-img-link::after {
+      content: 'Open on Steam \2197'; position: absolute; inset: 0;
+      background: rgba(0,0,0,.68); color: var(--acc); font-family: var(--fh);
+      font-size: .95rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+      display: flex; align-items: center; justify-content: center;
+      opacity: 0; transition: opacity .2s ease;
+    }
+    .hero-img-link:hover::after { opacity: 1; }
+
+    .hero-info { flex: 1; min-width: 0; }
+    .hero-name { font-family: var(--fh); font-size: 2.8rem; font-weight: 800; letter-spacing: .02em; line-height: 1.1; color: #fff; text-shadow: 0 4px 30px rgba(0,0,0,.9); margin-bottom: .8rem; text-transform: uppercase; }
+    .badges { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+    .bdg { padding: .2rem .6rem; border-radius: 4px; font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+    .bdg-pos  { background: rgba(76,175,130,.2);  color: var(--green);  border: 1px solid rgba(76,175,130,.35); }
+    .bdg-mix  { background: rgba(224,147,90,.15); color: var(--orange); border: 1px solid rgba(224,147,90,.3); }
+    .bdg-neg  { background: rgba(223,95,95,.15);  color: var(--red);    border: 1px solid rgba(223,95,95,.3); }
+    .bdg-price{ background: rgba(93,184,240,.12); color: var(--acc);    border: 1px solid rgba(93,184,240,.25); }
+    .bdg-free { background: rgba(212,168,75,.15); color: var(--gold);   border: 1px solid rgba(212,168,75,.3); }
+    .bdg-dim  { background: rgba(255,255,255,.05);color: var(--muted);  border: 1px solid rgba(255,255,255,0.09); }
+    .hero-tags { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+    .pill { padding: .2rem .6rem; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; font-size: .68rem; color: var(--text2); transition: all .15s; cursor: default; }
+    .pill:hover { background: rgba(93,184,240,.1); border-color: rgba(93,184,240,.3); color: var(--acc); }
+    .hero-desc { font-size: .9rem; line-height: 1.65; color: var(--text2); max-width: 680px; margin-bottom: 1.5rem; }
+    .hero-stats { display: flex; gap: 2.5rem; padding-top: 1.2rem; border-top: 1px solid rgba(255,255,255,.07); }
+    .hs-val { font-family: var(--fh); font-size: 1.8rem; font-weight: 700; color: var(--acc); line-height: 1; }
+    .hs-lbl { font-size: .68rem; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; margin-top: 4px; }
+
+    /* Steam button in hero */
+    .hero-steam-btn {
+      display: inline-flex; align-items: center; gap: .5rem; margin-top: 1.2rem;
+      padding: .5rem 1.1rem; background: rgba(93,184,240,.1); border: 1px solid rgba(93,184,240,.3);
+      border-radius: 5px; color: var(--acc); font-family: var(--fh); font-size: .9rem;
+      font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+      cursor: pointer; transition: all .2s; text-decoration: none;
+    }
+    .hero-steam-btn:hover { background: rgba(93,184,240,.2); transform: translateY(-1px); box-shadow: 0 4px 14px rgba(93,184,240,.2); }
+
+    /* ── Main ── */
+    .main { max-width: 1200px; margin: 0 auto; padding: 2rem; position: relative; z-index: 1; }
+
+    /* ── Panel ── */
+    .panel { display: none; animation: fadeIn .3s ease; }
+    .panel.on { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* ── Input row ── */
+    .input-row { display: flex; gap: .7rem; margin-bottom: 1rem; position: relative; }
+    .hero-inp {
+      flex: 1; padding: .75rem 1.2rem; background: var(--surf); border: 1px solid var(--bdr);
+      border-radius: var(--r); color: var(--text); font-family: var(--fb); font-size: .95rem;
+      outline: none; transition: all .2s ease;
+    }
+    .hero-inp:focus { border-color: rgba(93,184,240,.5); background: #13171f; box-shadow: 0 0 0 3px rgba(93,184,240,0.1); }
+    .hero-inp::placeholder { color: #404858; }
+
+    .btn-primary {
+      padding: 0 1.6rem; background: var(--acc); border: none; border-radius: var(--r);
+      color: #080a0e; font-family: var(--fh); font-size: 1rem; font-weight: 700;
+      letter-spacing: .07em; text-transform: uppercase; cursor: pointer; transition: all .2s; white-space: nowrap;
+    }
+    .btn-primary:hover { background: #79ccff; transform: translateY(-1px); box-shadow: 0 4px 14px rgba(93,184,240,0.35); }
+    .btn-primary:active { transform: translateY(0); }
+
+    /* ── Reset button ── */
+    .btn-reset {
+      padding: 0 .9rem; height: 42px; background: transparent; border: 1px solid var(--bdr);
+      border-radius: var(--r); color: var(--muted); font-family: var(--fh); font-size: .88rem;
+      font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+      cursor: pointer; transition: all .2s; white-space: nowrap; display: flex; align-items: center; gap: .35rem;
+    }
+    .btn-reset:hover { border-color: var(--red); color: var(--red); background: rgba(223,95,95,.07); }
+    .btn-reset svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; }
+
+    /* ── Filter bars (shared style for all panels) ── */
+    .filter-bar {
+      display: none; align-items: center; flex-wrap: wrap; gap: .8rem;
+      margin-bottom: 1.4rem; padding: .65rem 1.1rem;
+      background: var(--surf); border: 1px solid var(--bdr); border-radius: var(--r);
+    }
+    .filter-bar.visible { display: flex; }
+
+    /* Game-specific filter row (has more fields) */
+    .frow {
+      display: none; flex-wrap: wrap; gap: .8rem; align-items: center;
+      margin-bottom: 1.4rem; padding: .65rem 1.1rem;
+      background: var(--surf); border: 1px solid var(--bdr); border-radius: var(--r);
+    }
+    .frow.visible { display: flex; }
+
+    .fl { font-size: .7rem; color: var(--text2); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+    .fi {
+      padding: .32rem .6rem; background: var(--card); border: 1px solid var(--bdr);
+      border-radius: 5px; color: var(--text); font-family: var(--fb); font-size: .82rem;
+      width: 80px; outline: none; transition: border .2s;
+    }
+    .fi:focus { border-color: var(--acc); }
+    .fsep { width: 1px; height: 20px; background: var(--bdr); flex-shrink: 0; }
+
+    /* ── Genre chips ── */
+    .genre-chips { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.4rem; }
+    .gchip {
+      padding: .28rem .75rem; background: var(--surf); border: 1px solid var(--bdr);
+      border-radius: 20px; font-size: .8rem; color: var(--text2); cursor: pointer;
+      transition: all .15s ease; font-family: var(--fb);
+    }
+    .gchip:hover { border-color: var(--acc); color: var(--acc); background: var(--acc-dim); }
+    .gchip.active { border-color: var(--acc); color: var(--acc); background: var(--acc-dim); }
+
+    /* ── Section header ── */
+    .sh { display: flex; align-items: baseline; gap: .8rem; margin-bottom: .5rem; }
+    .sh-title { font-family: var(--fh); font-size: 1.5rem; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }
+    .sh-count { font-size: .72rem; color: var(--text2); background: var(--surf); border: 1px solid var(--bdr); border-radius: 20px; padding: .1rem .55rem; font-weight: 500; }
+    .sh-meta { font-size: .78rem; color: var(--muted); margin-bottom: 1.2rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .sh-meta .ft { background: rgba(93,184,240,.12); color: var(--acc); border: 1px solid rgba(93,184,240,.25); border-radius: 3px; padding: .1rem .4rem; font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+
+    /* ── Card grid ── */
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1.1rem; }
+
+    /* ── Card ── */
+    .card { background: var(--card); border: 1px solid var(--bdr); border-radius: var(--r); overflow: hidden; cursor: pointer; display: flex; flex-direction: column; transition: all .22s ease; }
+    .card:hover { transform: translateY(-4px); border-color: rgba(93,184,240,.45); box-shadow: 0 14px 40px rgba(0,0,0,.65), 0 0 20px rgba(93,184,240,0.08); }
+    .card-img { position: relative; width: 100%; aspect-ratio: 460/215; overflow: hidden; background: var(--surf); border-bottom: 1px solid var(--bdr); }
+    .card-img img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .4s ease; }
+    .card:hover .card-img img { transform: scale(1.06); }
+    .card-img-ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 2rem; opacity: .25; background: var(--surf); }
+    .sbadge { position: absolute; top: 7px; right: 7px; padding: .18rem .45rem; border-radius: 4px; font-family: var(--fh); font-size: .8rem; font-weight: 700; letter-spacing: .03em; backdrop-filter: blur(8px); box-shadow: 0 2px 8px rgba(0,0,0,0.5); }
+    .sb-hi  { background: rgba(76,175,130,.92);  color: #fff; }
+    .sb-mid { background: rgba(93,184,240,.9);   color: #080a0e; }
+    .sb-lo  { background: rgba(122,134,153,.88); color: #fff; }
+    .card-body { padding: .75rem; flex: 1; display: flex; flex-direction: column; }
+    .card-title { font-family: var(--fh); font-size: 1.05rem; font-weight: 700; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: .35rem; color: #fff; text-transform: uppercase; }
+    .card-genres { font-size: .68rem; color: var(--text2); margin-bottom: .45rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card-foot { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid rgba(255,255,255,0.05); padding-top: .55rem; margin-top: auto; }
+    .c-price { font-family: var(--fh); font-size: .9rem; font-weight: 700; color: var(--acc); letter-spacing: .04em; }
+    .c-price.free { color: var(--gold); }
+    .c-rating { font-size: .68rem; font-weight: 600; }
+    .c-rating.pos { color: var(--green); }
+    .c-rating.mix { color: var(--orange); }
+    .c-rating.neg { color: var(--red); }
+
+    /* ── States ── */
+    .empty { text-align: center; padding: 5rem 2rem; color: var(--muted); }
+    .empty-icon { font-size: 3rem; opacity: .25; margin-bottom: 1rem; }
+    .empty-title { font-family: var(--fh); font-size: 1.4rem; color: var(--text2); margin-bottom: .4rem; font-weight: 700; text-transform: uppercase; }
+    .empty-sub { font-size: .85rem; max-width: 380px; margin: 0 auto; line-height: 1.6; }
+    .loader { display: none; text-align: center; padding: 4rem; color: var(--muted); font-size: .85rem; }
+    .loader.on { display: block; }
+    .spin { width: 32px; height: 32px; border: 2px solid var(--bdr); border-top-color: var(--acc); border-radius: 50%; animation: spin .7s linear infinite; margin: 0 auto 1rem; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .toast { position: fixed; bottom: 2rem; right: 2rem; background: var(--acc); color: #080a0e; font-family: var(--fh); font-weight: 700; letter-spacing: .05em; text-transform: uppercase; border-radius: 6px; padding: .7rem 1.1rem; font-size: .9rem; z-index: 999; transform: translateY(16px); opacity: 0; transition: all .3s cubic-bezier(0.175, 0.885, 0.32, 1.275); pointer-events: none; box-shadow: 0 8px 30px rgba(0,0,0,0.6); }
+    .toast.on { transform: translateY(0); opacity: 1; }
+
+    /* ── Discovery ── */
+    .discovery-container { padding: .5rem 0 1rem; animation: fadeIn .35s ease; }
+    .discovery-intro { font-size: .88rem; color: var(--muted); margin-bottom: 1.8rem; line-height: 1.5; max-width: 600px; }
+    .discovery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1.2rem; margin-bottom: 2.5rem; }
+    .vibe-card { background: var(--surf); border: 1px solid var(--bdr); border-radius: var(--r); padding: 1.2rem 1.4rem; cursor: pointer; transition: all .2s ease; position: relative; overflow: hidden; }
+    .vibe-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--acc), transparent); opacity: 0; transition: opacity .2s; }
+    .vibe-card:hover { border-color: rgba(93,184,240,.35); background: var(--card); transform: translateY(-2px); box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+    .vibe-card:hover::before { opacity: 1; }
+    .vibe-card-icon { font-size: 1.4rem; margin-bottom: .6rem; }
+    .vibe-card h4 { font-family: var(--fh); color: var(--text); font-size: 1.05rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; margin-bottom: .4rem; }
+    .vibe-card p { font-size: .8rem; color: var(--muted); line-height: 1.5; }
+    .featured-row { margin-bottom: 2rem; }
+    .featured-scroll { display: flex; gap: 1rem; overflow-x: auto; padding-bottom: .5rem; scrollbar-width: thin; scrollbar-color: var(--bdr) transparent; }
+    .featured-scroll::-webkit-scrollbar { height: 4px; }
+    .featured-scroll::-webkit-scrollbar-thumb { background: var(--bdr); border-radius: 2px; }
+    .feat-chip { flex-shrink: 0; display: flex; align-items: center; gap: .6rem; padding: .5rem 1rem .5rem .5rem; background: var(--surf); border: 1px solid var(--bdr); border-radius: 6px; cursor: pointer; transition: all .15s; }
+    .feat-chip:hover { border-color: rgba(93,184,240,.4); background: var(--card); transform: translateY(-1px); }
+    .feat-chip img { width: 48px; height: 22px; object-fit: cover; border-radius: 3px; flex-shrink: 0; }
+    .feat-chip-name { font-family: var(--fh); font-size: .88rem; font-weight: 700; color: var(--text); white-space: nowrap; letter-spacing: .03em; text-transform: uppercase; }
+    .sec-label { font-family: var(--fh); font-size: .7rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: .8rem; padding-bottom: .4rem; border-bottom: 1px solid var(--bdr); }
+
+    @media (max-width: 768px) {
+      .bar { padding: 0 1rem; height: auto; padding-bottom: 8px; flex-wrap: wrap; gap: .5rem; }
+      .logo { width: 100%; text-align: center; padding-top: 8px; font-size: 1.3rem; }
+      .tabs { width: 100%; justify-content: center; overflow-x: auto; padding-bottom: 4px; }
+      .engine-stats { margin-left: 0; border-left: none; padding-left: 0; width: 100%; justify-content: center; padding-bottom: 4px; }
+      .hero-inner { flex-direction: column; padding: 1.5rem 1rem; }
+      .hero-img { width: 100%; max-width: 300px; margin: 0 auto; }
+      .hero-name { font-size: 2rem; text-align: center; }
+      .badges, .hero-tags { justify-content: center; }
+      .hero-desc { text-align: center; }
+      .hero-stats { justify-content: center; gap: 1.5rem; }
+      .main { padding: 1.2rem 1rem 4rem; }
+      .input-row { flex-wrap: wrap; }
+      .input-row .hero-inp { width: 100%; flex: none; }
+      .btn-primary, .btn-reset { flex: 1; min-width: 0; justify-content: center; }
+      .grid { grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: .8rem; }
+    }
+
+    /* 🔥 SEARCH DROPDOWN FIX */
+    .drop {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      width: 100%;
+      background: var(--card);
+      border: 1px solid var(--bdr);
+      border-top: none;
+      border-radius: 0 0 var(--r) var(--r);
+      max-height: 320px;
+      overflow-y: auto;
+      z-index: 200;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+      display: none;
+    }
+
+    .drop.on {
+      display: block;
+    }
+
+    .di {
+      padding: 10px 14px;
+      cursor: pointer;
+      border-bottom: 1px solid rgba(255,255,255,0.04);
+      transition: background 0.15s ease;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .di:hover,
+    .di.hi {
+      background: rgba(93,184,240,0.08);
+    }
+
+    .di-name {
+      font-weight: 600;
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+
+    .di-meta {
+      font-size: 0.75rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .drop-empty {
+      padding: 12px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .di:hover {
+      transform: translateX(3px);
+    }
+
+
+    .btn-steam {
+      flex: 1;
+      padding: 4px;
+      font-size: 0.7rem;
+      background: rgba(93,184,240,0.15);
+      border: 1px solid rgba(93,184,240,0.4);
+      color: var(--acc);
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .btn-steam:hover {
+      background: rgba(93,184,240,0.25);
+    }
+
+    .btn-why {
+      flex: 1;
+      padding: 4px;
+      font-size: 0.7rem;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid var(--bdr);
+      color: var(--text2);
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .btn-why:hover {
+      border-color: var(--acc);
+      color: var(--acc);
+    }
+  </style>
+</head>
+<body>
+
+<header class="bar">
+  <div class="logo">GAME<span>MATCH</span><span class="logo-dot"></span></div>
+  <nav class="tabs">
+    <button class="tab on" id="t-game"  onclick="setTab('game')">By Game</button>
+    <button class="tab"    id="t-genre" onclick="setTab('genre')">By Genre</button>
+    <button class="tab"    id="t-vibe"  onclick="setTab('vibe')">Vibe Search</button>
+  </nav>
+  <div class="engine-stats">
+    <span>Library: <b id="statGames">—</b></span>
+    <span>Engine: <b id="statDim">—</b></span>
+  </div>
+</header>
+
+<!-- Hero: only visible in By Game tab, shows the SEARCHED game with a Steam link -->
+<section class="hero" id="hero">
+  <div class="hero-bg" id="hbg"></div>
+  <div class="hero-inner">
+    <div id="hposter"></div>
+    <div class="hero-info">
+      <div class="hero-name"  id="hname"></div>
+      <div class="badges"     id="hbadges"></div>
+      <div class="hero-tags"  id="htags"></div>
+      <div class="hero-desc"  id="hdesc"></div>
+      <div class="hero-stats" id="hstats"></div>
+      <div id="hsteambtn"></div>
+    </div>
+  </div>
+</section>
+
+<main class="main">
+
+  <!-- ── By Game panel ── -->
+  <div class="panel on" id="p-game">
+    <div class="input-row">
+      <input id="gsInput" class="hero-inp" type="text"
+             placeholder="Search any game on Steam — e.g. Hollow Knight, Hades, Stardew Valley…"
+             autocomplete="off" spellcheck="false" />
+      <button class="btn-reset" onclick="resetTab('game')" title="Clear search">
+        <svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg>
+        Reset
+      </button>
+      <div id="gsDrop" class="drop"></div>
+    </div>
+    <!-- Rating + Price + Count + Apply — only shown after a game is picked -->
+    <div class="frow" id="gFilters">
+      <span class="fl">Rating ≥</span>
+      <input class="fi" id="fRating" type="number" min="0" max="5" step=".5" placeholder="0–5" />
+      <span class="fl">Max $</span>
+      <input class="fi" id="fPrice" type="number" min="0" step="1" placeholder="any" />
+      <span class="fl">Results</span>
+      <input class="fi" id="fK" type="number" min="1" max="50" value="12" style="width:60px" />
+      <div class="fsep"></div>
+      <button class="btn-primary" style="padding:0 1.2rem;font-size:.85rem;" onclick="doRecommend()">Apply</button>
+    </div>
+  </div>
+
+  <!-- ── By Genre panel ── -->
+  <div class="panel" id="p-genre">
+    <div class="input-row">
+      <input id="genreInput" class="hero-inp" type="text"
+             placeholder="Enter genres — e.g. RPG, Horror  (comma-separate for multi)"
+             spellcheck="false"
+             onkeydown="if(event.key==='Enter') doGenreSearch()" />
+      <button class="btn-primary" onclick="doGenreSearch()">Search</button>
+      <button class="btn-reset" onclick="resetTab('genre')">
+        <svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg>
+        Reset
+      </button>
+    </div>
+    <!-- Price filter for genre — shown after first search -->
+    <div class="filter-bar" id="genreFilterBar">
+      <span class="fl">Max Price $</span>
+      <input class="fi" id="gMaxPrice" type="number" min="0" step="1" placeholder="any" style="width:90px" />
+      <span class="fl" style="margin-left:.3rem">Results</span>
+      <input class="fi" id="gK" type="number" min="1" max="100" value="24" style="width:60px" />
+      <div class="fsep"></div>
+      <button class="btn-primary" style="padding:0 1.1rem;font-size:.82rem;" onclick="doGenreSearch()">Apply</button>
+    </div>
+    <div class="genre-chips" id="genreChips"></div>
+  </div>
+
+  <!-- ── Vibe Search panel ── -->
+  <div class="panel" id="p-vibe">
+    <div class="input-row">
+      <input id="vibeInput" class="hero-inp" type="text"
+             placeholder="Describe a feeling — e.g. cozy base-builder with good music and no combat…"
+             spellcheck="false"
+             onkeydown="if(event.key==='Enter') doVibeSearch()" />
+      <button class="btn-primary" onclick="doVibeSearch()">Search</button>
+      <button class="btn-reset" onclick="resetTab('vibe')">
+        <svg viewBox="0 0 24 24"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.5"/></svg>
+        Reset
+      </button>
+    </div>
+    <!-- Price filter for vibe — shown after first search -->
+    <div class="filter-bar" id="vibeFilterBar">
+      <span class="fl">Max Price $</span>
+      <input class="fi" id="vMaxPrice" type="number" min="0" step="1" placeholder="any" style="width:90px" />
+      <span class="fl" style="margin-left:.3rem">Results</span>
+      <input class="fi" id="vK" type="number" min="1" max="50" value="12" style="width:60px" />
+      <div class="fsep"></div>
+      <button class="btn-primary" style="padding:0 1.1rem;font-size:.82rem;" onclick="doVibeSearch()">Apply</button>
+    </div>
+  </div>
+
+  <div class="loader" id="loader"><div class="spin"></div>Scanning library…</div>
+
+  <!--
+    Each tab has its own results container.
+    setTab() shows the active one and hides the others, so results from genre
+    search can never appear in the vibe panel and vice versa.
+  -->
+  <div id="results-game"  class="tab-results"></div>
+  <div id="results-genre" class="tab-results" style="display:none"></div>
+  <div id="results-vibe"  class="tab-results" style="display:none"></div>
+
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // ── Constants ──────────────────────────────────────────────────────────────
+  const POPULAR_GENRES = [
+    'Action','RPG','Strategy','Puzzle','Horror','Platformer','Simulation',
+    'Roguelite','Indie','Adventure','Shooter','Survival','Metroidvania',
+    'Visual Novel','Tower Defense','Stealth','JRPG','Racing','Sports','Casual'
+  ];
+
+  const FEATURED_GAMES = [
+    { game_id: 620,     title: 'Portal 2' },
+    { game_id: 1245620, title: 'Elden Ring' },
+    { game_id: 1091500, title: 'Cyberpunk 2077' },
+    { game_id: 413150,  title: 'Stardew Valley' },
+    { game_id: 1145360, title: 'Hades' },
+    { game_id: 367520,  title: 'Hollow Knight' },
+    { game_id: 1174180, title: 'Red Dead Redemption 2' },
+    { game_id: 251570,  title: 'The Forest' },
+    { game_id: 105600,  title: 'Terraria' },
+    { game_id: 570,     title: 'Dota 2' },
+  ];
+
+  const VIBE_PRESETS = [
+    { icon: '🌾', title: 'Cozy & Relaxing',  query: 'peaceful farming simulator relaxing music no pressure',         desc: 'Wind down with something gentle and unhurried.' },
+    { icon: '⚔️',  title: 'Brutally Hard',    query: 'difficult souls-like precise combat boss fights deep lore',     desc: 'Push your limits against punishing enemies.' },
+    { icon: '🌌', title: 'Space Explorer',    query: 'open world space exploration galaxy physics discovery',          desc: 'Lose yourself in the quiet vastness of the cosmos.' },
+    { icon: '🕵️', title: 'Mystery & Noir',    query: 'detective mystery dark story atmospheric crime investigation',  desc: 'Tense narratives and shadowy secrets.' },
+    { icon: '💀', title: 'Survival Horror',   query: 'atmospheric horror survival tense claustrophobic',              desc: 'For the brave. Or the reckless.' },
+    { icon: '🤝', title: 'Co-op Fun',         query: 'local or online co-op chaotic fun friends multiplayer',         desc: 'Better with friends (or blamed on them).' },
+  ];
+
+  // ── State ──────────────────────────────────────────────────────────────────
+  let curGame  = null;
+  let curTab   = 'game';
+  let gsTimer  = null;
+  let dropList = [];
+  let dropIdx  = -1;
+  let currentQuery = '';
+
+  // ── Utils ──────────────────────────────────────────────────────────────────
+  const $ = id => document.getElementById(id);
+  function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function escJ(s){ return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
+  function simg(id, sz){ return `https://cdn.akamai.steamstatic.com/steam/apps/${id}/${sz||'header'}.jpg`; }
+  function steamUrl(id){ return `https://store.steampowered.com/app/${id}`; }
+
+  // Each tab writes to its own container — prevents cross-tab bleed
+  function resultsEl(tab){ return $(`results-${tab || curTab}`); }
+
+  async function api(url, opts){
+    const r = await fetch(url, { headers:{'Content-Type':'application/json'}, ...opts });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json();
+  }
+  function toast(msg){
+    const t = $('toast'); t.textContent = msg; t.classList.add('on');
+    setTimeout(() => t.classList.remove('on'), 2800);
+  }
+  function showLoad(){ $('loader').classList.add('on'); resultsEl().innerHTML = ''; }
+  function hideLoad(){ $('loader').classList.remove('on'); }
+
+  function rBdg(l){
+    if (!l) return ''; const lo = l.toLowerCase();
+    if (lo.includes('positive')) return 'bdg-pos';
+    if (lo.includes('mixed'))    return 'bdg-mix';
+    return 'bdg-neg';
+  }
+  function rCls(l){
+    if (!l) return ''; const lo = l.toLowerCase();
+    if (lo.includes('positive')) return 'pos';
+    if (lo.includes('mixed'))    return 'mix';
+    return 'neg';
+  }
+  function pInfo(price, feat){
+    if ((feat||'').toLowerCase().includes('free-to-play')) return { lbl:'FREE', free:true };
+    if (!price || parseFloat(price) === 0) return { lbl:'FREE', free:true };
+    return { lbl:`$${parseFloat(price).toFixed(2)}`, free:false };
+  }
+  function buildGameFilters(){
+    const f = {};
+    const r = parseFloat($('fRating').value), p = parseFloat($('fPrice').value);
+    if (!isNaN(r) && r > 0) f.min_rating = r;
+    if (!isNaN(p) && p >= 0) f.max_price = p;
+    return Object.keys(f).length ? f : null;
+  }
+  function getK(inputId){ return Math.min(parseInt($(inputId).value) || 12, 100); }
+
+  function openSteam(e, gameId) {
+    e.stopPropagation(); // 🔥 prevents card click
+    window.open(steamUrl(gameId), '_blank');
+  }
+
+  async function whyThis(e, query, gameId) {
+  e.stopPropagation();
+
+  showExplanation("Loading...");
+
+  const res = await fetch(`/api/explain_vibe`, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({
+      query: query,
+      game_id: gameId
+    })
+  });
+
+  const data = await res.json();
+  showExplanation(data.explanation);
+}
+
+  // ── Reset handlers ─────────────────────────────────────────────────────────
+  function resetTab(tab){
+    if (tab === 'game'){
+      $('gsInput').value = '';
+      $('fRating').value = '';
+      $('fPrice').value  = '';
+      $('fK').value      = 12;
+      $('gFilters').classList.remove('visible');
+      $('hero').classList.remove('on');
+      curGame = null;
+    } else if (tab === 'genre'){
+      $('genreInput').value = '';
+      $('gMaxPrice').value  = '';
+      $('gK').value         = 24;
+      $('genreFilterBar').classList.remove('visible');
+      updateChips();
+    } else if (tab === 'vibe'){
+      $('vibeInput').value = '';
+      $('vMaxPrice').value = '';
+      $('vK').value        = 12;
+      $('vibeFilterBar').classList.remove('visible');
+    }
+    // Clear that tab's results and show its discovery page
+    resultsEl(tab).innerHTML = '';
+    const prev = curTab; curTab = tab;
+    showDiscovery();
+    curTab = prev;
+  }
+
+  // ── Tab switching ──────────────────────────────────────────────────────────
+  function setTab(tab){
+    curTab = tab;
+    ['game','genre','vibe'].forEach(t => {
+      $(`t-${t}`).classList.toggle('on', t === tab);
+      $(`p-${t}`).classList.toggle('on', t === tab);
+      // Show only the active tab's results container
+      $(`results-${t}`).style.display = (t === tab) ? '' : 'none';
+    });
+
+    if (tab === 'game'){
+      if (curGame){
+        $('hero').classList.add('on');
+        $('gFilters').classList.add('visible');
+        // Don't re-fetch if results already populated
+        if (!resultsEl('game').innerHTML.trim()) doRecommend();
+      } else {
+        $('hero').classList.remove('on');
+        if (!resultsEl('game').innerHTML.trim()) showDiscovery();
+      }
+    } else {
+      $('hero').classList.remove('on');
+      if (tab === 'genre' && !resultsEl('genre').innerHTML.trim()) showDiscovery();
+      if (tab === 'vibe'  && !resultsEl('vibe').innerHTML.trim())  showDiscovery();
+    }
+  }
+
+  // ── Genre chips ────────────────────────────────────────────────────────────
+  $('genreChips').innerHTML = POPULAR_GENRES.map(g =>
+    `<button class="gchip" onclick="quickGenre('${escJ(g)}')">${esc(g)}</button>`
+  ).join('');
+
+  function quickGenre(g){
+    let current = $('genreInput').value.split(',').map(s => s.trim()).filter(Boolean);
+    const idx   = current.map(s => s.toLowerCase()).indexOf(g.toLowerCase());
+    if (idx !== -1) current.splice(idx, 1); else current.push(g);
+    $('genreInput').value = current.join(', ');
+    updateChips();
+    if (current.length > 0) doGenreSearch();
+    else { resultsEl('genre').innerHTML = ''; showDiscovery(); }
+  }
+
+  function updateChips(){
+    const current = $('genreInput').value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+    document.querySelectorAll('#genreChips .gchip').forEach(btn =>
+      btn.classList.toggle('active', current.includes(btn.textContent.trim().toLowerCase()))
+    );
+  }
+  $('genreInput').addEventListener('input', updateChips);
+
+  // ── Game search dropdown ───────────────────────────────────────────────────
+  const gsInput = $('gsInput');
+  const gsDrop  = $('gsDrop');
+
+  gsInput.addEventListener('input', () => {
+    clearTimeout(gsTimer);
+    const q = gsInput.value.trim();
+    if (q.length < 2){ closeDrop(); return; }
+    gsTimer = setTimeout(() => fetchDrop(q), 220);
+  });
+
+  gsInput.addEventListener('keydown', e => {
+    if (!gsDrop.classList.contains('on')) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); dropIdx = Math.min(dropIdx+1, dropList.length-1); hiDrop(); }
+    else if (e.key === 'ArrowUp')  { e.preventDefault(); dropIdx = Math.max(dropIdx-1, 0); hiDrop(); }
+    else if (e.key === 'Enter')    { e.preventDefault(); if (dropIdx >= 0 && dropList[dropIdx]) pickGame(dropList[dropIdx]); }
+    else if (e.key === 'Escape')   closeDrop();
+  });
+
+  document.addEventListener('click', e => { if (!e.target.closest('.input-row')) closeDrop(); });
+  function closeDrop(){ gsDrop.classList.remove('on'); dropIdx = -1; }
+  function hiDrop(){ document.querySelectorAll('#gsDrop .di').forEach((el, i) => el.classList.toggle('hi', i === dropIdx)); }
+
+  async function fetchDrop(q){
+    try {
+      const data = await api(`/api/search?q=${encodeURIComponent(q)}&limit=15`);
+      dropList = data.results || [];
+      if (!dropList.length){
+        gsDrop.innerHTML = '<div class="drop-empty">No games found</div>';
+        gsDrop.classList.add('on'); return;
+      }
+      gsDrop.innerHTML = dropList.map((g, i) => {
+        const pi   = pInfo(g.price, g.steam_features || '');
+        const meta = [
+          g.release_year,
+          g.rating_label,
+          pi.lbl,
+          (g.tags || '').split(',').slice(0,2).join(', ')
+        ].filter(Boolean).join(' · ');
+        return `<div class="di" onclick="pickGame(dropList[${i}])">
+          <span class="di-name">${esc(g.title)}</span>
+          <span class="di-meta">${esc(meta)}</span>
+        </div>`;
+      }).join('');
+      gsDrop.classList.add('on'); dropIdx = -1;
+    } catch { closeDrop(); }
+  }
+
+  async function pickGame(game){
+    gsInput.value = game.title;
+    closeDrop();
+    curGame = game;
+    await loadHero(game.game_id);
+    $('gFilters').classList.add('visible');
+    await doRecommend();
+  }
+
+  // ── Hero (shows the SEARCHED game only, with Steam link) ───────────────────
+  async function loadHero(gameId){
+    try {
+      const d = await api(`/api/game/${gameId}`);
+      const g = d.game; if (!g) return;
+      $('hbg').style.backgroundImage = `url('${simg(gameId,'header')}')`;
+
+      // Poster: hover overlay + link — this is the game YOU searched for
+      $('hposter').innerHTML = `
+        <div class="hero-img">
+          <a class="hero-img-link" href="${steamUrl(gameId)}" target="_blank" rel="noopener"
+             title="Open ${esc(g.title)} on Steam">
+            <img src="${simg(gameId,'header')}" alt="${esc(g.title)}"
+                 onerror="this.closest('.hero-img').style.display='none'" />
+          </a>
+        </div>`;
+
+      $('hname').textContent = g.title || '';
+      const pi = pInfo(g.price, g.steam_features);
+      $('hbadges').innerHTML = [
+        g.rating_label ? `<span class="bdg ${rBdg(g.rating_label)}">${esc(g.rating_label)}</span>` : '',
+        `<span class="bdg ${pi.free ? 'bdg-free' : 'bdg-price'}">${pi.lbl}</span>`,
+        g.release_year ? `<span class="bdg bdg-dim">${g.release_year}</span>` : '',
+        g.platform     ? `<span class="bdg bdg-dim">${esc(g.platform)}</span>` : '',
+      ].join('');
+      $('htags').innerHTML = (g.tags||'').split(',').map(t => t.trim()).filter(Boolean).slice(0,14).map(t => `<span class="pill">${esc(t)}</span>`).join('');
+      $('hdesc').textContent = g.description || '';
+      $('hstats').innerHTML = [
+        g.positive_ratio ? `<div><div class="hs-val">${g.positive_ratio}%</div><div class="hs-lbl">Positive</div></div>` : '',
+        g.user_reviews   ? `<div><div class="hs-val">${Number(g.user_reviews).toLocaleString()}</div><div class="hs-lbl">Reviews</div></div>` : '',
+        (g.discount && parseFloat(g.discount) > 0) ? `<div><div class="hs-val">-${g.discount}%</div><div class="hs-lbl">Discount</div></div>` : '',
+      ].join('');
+
+      // Explicit labelled button below the stats
+      $('hsteambtn').innerHTML = `
+        <a class="hero-steam-btn" href="${steamUrl(gameId)}" target="_blank" rel="noopener">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+            <polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>
+          </svg>
+          View on Steam
+        </a>`;
+
+      $('hero').classList.add('on');
+    } catch(e){ console.error('Hero error', e); }
+  }
+
+  // ── Recommendations (By Game tab) ─────────────────────────────────────────
+  async function doRecommend(){
+    if (!curGame){ toast('Pick a game first'); return; }
+    const k = getK('fK');
+    showLoad();
+    try {
+      const d = await api('/api/recommend', {
+        method: 'POST',
+        body: JSON.stringify({ game_id: curGame.game_id, k, filters: buildGameFilters(), min_tag_count: 3 })
+      });
+      hideLoad();
+      renderRecs(d.recommendations || [], `Similar to "${esc(d.game_name || '')}"`, '', true, 'game');
+    } catch { hideLoad(); toast('Failed to load recommendations'); }
+  }
+
+  // ── Genre search ───────────────────────────────────────────────────────────
+  async function doGenreSearch(){
+    const genre = $('genreInput').value.trim();
+    if (!genre){ resultsEl('genre').innerHTML = ''; showDiscovery(); return; }
+    
+    showLoad();
+    try {
+      const k = getK('gK');
+      let url = `/api/genre?genre=${encodeURIComponent(genre)}&k=${k}`;
+      
+      // Append max_price to the URL if the user typed a valid number
+      const maxP = parseFloat($('gMaxPrice').value);
+      if (!isNaN(maxP) && maxP >= 0) {
+        url += `&max_price=${maxP}`;
+      }
+
+      const d = await api(url);
+      hideLoad();
+      
+      $('genreFilterBar').classList.add('visible');
+      renderGenre(d.results || [], genre);
+    } catch { 
+      hideLoad(); 
+      toast('Genre search failed'); 
+    }
+  }
+
+  function renderGenre(games, genre){
+    const mode = games.length && games[0].match_mode === 'ANY' ? 'ANY of' : 'ALL of';
+    const hdr = `
+      <div class="sh">
+        <span class="sh-title">Genre Results</span>
+        <span class="sh-count">${games.length} results</span>
+      </div>
+      <div class="sh-meta">Matching <b>${esc(mode)}</b>: ${esc(genre)}</div>`;
+    if (!games.length){
+      resultsEl('genre').innerHTML = hdr + `<div class="empty"><div class="empty-icon">🕹️</div><div class="empty-title">No results</div><div class="empty-sub">Try different tags, or raise the Max Price filter.</div></div>`;
+      return;
+    }
+    // Genre recommended cards open Steam on click (same as all other recommended cards)
+    resultsEl('genre').innerHTML = hdr + '<div class="grid">' + games.map(g => cardHtml(g, false)).join('') + '</div>';
+  }
+
+  // ── Vibe search ────────────────────────────────────────────────────────────
+  async function doVibeSearch(){
+    const query = $('vibeInput').value.trim();
+    if (!query){ toast('Enter a vibe description first'); return; }
+    currentQuery = query;
+    const k = getK('vK');
+    
+    // Build the filters object to send in the JSON body
+    const filters = {};
+    const maxP = parseFloat($('vMaxPrice').value);
+    if (!isNaN(maxP) && maxP >= 0) {
+      filters.max_price = maxP;
+    }
+
+    showLoad();
+    try {
+      const d = await api('/api/vibe', { 
+        method: 'POST', 
+        body: JSON.stringify({ query, k, filters }) // Send filters to backend
+      });
+      hideLoad();
+      
+      $('vibeFilterBar').classList.add('visible');
+      
+      let featHtml = '';
+      if (d.extracted_features && d.extracted_features.length > 0){
+        featHtml = ` <span style="color:var(--muted)">Filters:</span> ` +
+          d.extracted_features.map(f => `<span class="bdg bdg-price" style="margin-left:4px">${esc(f)}</span>`).join('');
+      }
+      const meta = `<span class="ft">Semantic</span> Searching for: <em>${esc(d.clean_query || query)}</em>${featHtml}`;
+      renderRecs(d.results || [], 'Vibe Match', meta, true, 'vibe');
+    } catch { 
+      hideLoad(); 
+      toast('Vibe search failed'); 
+    }
+  }
+
+  // ── Render helpers ─────────────────────────────────────────────────────────
+  function cardHtml(g, showSim, maxScore = 1){
+    const pi = pInfo(g.price, g.steam_features);
+    let uiPercent = 0;
+    if (g.similarity_score) uiPercent = Math.max(65, Math.round((g.similarity_score / maxScore) * 99));
+    const topTags = (g.tags||'').split(',').map(t => t.trim().replace(/-/g,' ')).filter(Boolean).slice(0,4).join(' · ');
+    // All recommended cards open their own Steam page on click
+    return `
+  <div class="card">
+    <div class="card-img">
+      <img src="${simg(g.game_id,'header')}" loading="lazy" alt="${esc(g.title)}"
+           onerror="this.parentElement.innerHTML='<div class=\\'card-img-ph\\'>🎮</div>'" />
+      ${showSim ? `<span class="sbadge ${uiPercent >= 90 ? 'sb-hi' : uiPercent >= 80 ? 'sb-mid' : 'sb-lo'}">${uiPercent}%</span>` : ''}
+    </div>
+
+    <div class="card-body">
+      <div class="card-title">${esc(g.title)}</div>
+      ${topTags ? `<div class="card-genres">${esc(topTags)}</div>` : ''}
+
+      <div class="card-foot">
+        <span class="c-price ${pi.free ? 'free' : ''}">${pi.lbl}</span>
+        ${g.rating_label ? `<span class="c-rating ${rCls(g.rating_label)}">${esc(g.rating_label)}</span>` : ''}
+      </div>
+
+      <div style="display:flex; gap:6px; margin-top:8px;">
+        <button class="btn-steam" onclick="openSteam(event, ${g.game_id})">
+          Steam
+        </button>
+
+        <button class="btn-why" onclick="whyThis(event, '${escJ(currentQuery)}', ${g.game_id})">
+          Why this?
+        </button>
+      </div>
+    </div>
+  </div>`;
+  }
+
+  // targetTab makes sure output goes to the right container
+  function renderRecs(games, title, metaHtml, showSim, targetTab){
+    const el = resultsEl(targetTab);
+    if (!games.length){
+      el.innerHTML = `<div class="empty"><div class="empty-icon">🎮</div><div class="empty-title">No matches found</div><div class="empty-sub">Try adjusting your filters or searching for a different game.</div></div>`;
+      return;
+    }
+    const maxScore = games[0].similarity_score || 1;
+    el.innerHTML =
+      `<div class="sh"><span class="sh-title">${title}</span><span class="sh-count">${games.length} results</span></div>` +
+      (metaHtml ? `<div class="sh-meta">${metaHtml}</div>` : '') +
+      '<div class="grid">' + games.map(g => cardHtml(g, showSim, maxScore)).join('') + '</div>';
+  }
+
+  // ── Discovery dashboards ───────────────────────────────────────────────────
+  function showDiscovery(){
+    const tab = curTab;
+
+    if (tab === 'game'){
+      const chips = FEATURED_GAMES.map(g => `
+        <div class="feat-chip" onclick="pickGame({game_id:${g.game_id},title:'${escJ(g.title)}'})">
+          <img src="${simg(g.game_id,'header')}" alt="${esc(g.title)}" onerror="this.style.display='none'" />
+          <span class="feat-chip-name">${esc(g.title)}</span>
+        </div>`).join('');
+      resultsEl().innerHTML = `
+        <div class="discovery-container">
+          <div class="sh"><span class="sh-title">Find Your Next Game</span></div>
+          <p class="discovery-intro">Search for any title above, or pick a popular game to instantly explore what's similar.</p>
+          <div class="sec-label">Quick Pick — Popular Titles</div>
+          <div class="featured-row"><div class="featured-scroll">${chips}</div></div>
+          <div class="sec-label">Browse by Mood</div>
+          <div class="discovery-grid">
+            <div class="vibe-card" onclick="setTab('vibe');$('vibeInput').value='open world action adventure with exploration and good story';doVibeSearch()">
+              <div class="vibe-card-icon">🗺️</div><h4>Open World</h4>
+              <p>Vast maps, side quests, and the freedom to get completely sidetracked.</p>
+            </div>
+            <div class="vibe-card" onclick="setTab('vibe');$('vibeInput').value='relaxing city builder or management simulation';doVibeSearch()">
+              <div class="vibe-card-icon">🏙️</div><h4>Builder & Management</h4>
+              <p>Plan, build, optimise. Satisfying loops with no fail-state pressure.</p>
+            </div>
+            <div class="vibe-card" onclick="setTab('vibe');$('vibeInput').value='competitive multiplayer fast paced shooter or battle arena';doVibeSearch()">
+              <div class="vibe-card-icon">🎯</div><h4>Competitive Multiplayer</h4>
+              <p>Quick matchmaking, ranked ladders, and plenty of grudge rematches.</p>
+            </div>
+            <div class="vibe-card" onclick="setTab('genre');$('genreInput').value='Indie';doGenreSearch()">
+              <div class="vibe-card-icon">💡</div><h4>Hidden Indie Gems</h4>
+              <p>Under the radar titles with outsized ideas and heart.</p>
+            </div>
+          </div>
+        </div>`;
+
+    } else if (tab === 'genre'){
+      resultsEl().innerHTML = `
+        <div class="discovery-container">
+          <div class="sh"><span class="sh-title">Browse by Genre</span></div>
+          <p class="discovery-intro">Click any tag above — or combine several — to filter the library. Use the price filter to narrow results after a search.</p>
+          <div class="sec-label">Trending Combos</div>
+          <div class="discovery-grid">
+            <div class="vibe-card" onclick="$('genreInput').value='Action, RPG';updateChips();doGenreSearch()">
+              <div class="vibe-card-icon">⚔️</div><h4>Action RPG</h4>
+              <p>Real-time combat meets deep character builds. The genre that never sleeps.</p>
+            </div>
+            <div class="vibe-card" onclick="$('genreInput').value='Horror, Survival';updateChips();doGenreSearch()">
+              <div class="vibe-card-icon">🔦</div><h4>Horror Survival</h4>
+              <p>Limited resources, mounting dread, and something lurking just off-screen.</p>
+            </div>
+            <div class="vibe-card" onclick="$('genreInput').value='Roguelite, Indie';updateChips();doGenreSearch()">
+              <div class="vibe-card-icon">🎲</div><h4>Roguelite Indie</h4>
+              <p>Die, learn, run again. Tight loops with surprising depth.</p>
+            </div>
+            <div class="vibe-card" onclick="$('genreInput').value='Strategy, Simulation';updateChips();doGenreSearch()">
+              <div class="vibe-card-icon">🧩</div><h4>Strategy + Sim</h4>
+              <p>Slow, deliberate, and deeply rewarding. Every decision matters.</p>
+            </div>
+          </div>
+        </div>`;
+
+    } else if (tab === 'vibe'){
+      resultsEl().innerHTML = `
+        <div class="discovery-container">
+          <div class="sh"><span class="sh-title">Describe the Vibe</span></div>
+          <p class="discovery-intro">Our semantic engine understands plain English. Try "lonely survival horror" or "cozy café sim with good music". Use the price filter after searching.</p>
+          <div class="sec-label">Preset Vibes</div>
+          <div class="discovery-grid">
+            ${VIBE_PRESETS.map(v => `
+              <div class="vibe-card" onclick="triggerVibe('${escJ(v.query)}')">
+                <div class="vibe-card-icon">${v.icon}</div>
+                <h4>${esc(v.title)}</h4>
+                <p>${esc(v.desc)}</p>
+              </div>`).join('')}
+          </div>
+        </div>`;
+    }
+  }
+
+  function triggerVibe(q){ $('vibeInput').value = q; doVibeSearch(); }
+
+  // ── Engine stats ───────────────────────────────────────────────────────────
+  async function updateEngineStats(){
+    try {
+      const data = await api('/api/health');
+      $('statGames').textContent = data.loaded_games.toLocaleString();
+      $('statDim').textContent   = data.embedding_dim + 'd';
+    } catch(e){ console.warn('Stats unavailable', e); }
+  }
+
+  // ── Boot ───────────────────────────────────────────────────────────────────
+  document.addEventListener('DOMContentLoaded', () => {
+    updateEngineStats();
+    showDiscovery();
+  });
+
+function showExplanation(text) {
+  $('explainText').textContent = text;
+  $('explainModal').style.display = 'flex';
+}
+
+function closeExplain() {
+  $('explainModal').style.display = 'none';
+}
+
+</script>
+
+  <div id="explainModal" style="
+  position:fixed;
+  inset:0;
+  background:rgba(0,0,0,0.7);
+  display:none;
+  align-items:center;
+  justify-content:center;
+  z-index:999;
+">
+  <div style="
+    background:var(--card);
+    border:1px solid var(--bdr);
+    padding:20px;
+    max-width:500px;
+    border-radius:8px;
+    text-align:left;
+  ">
+    <div style="font-family:var(--fh); margin-bottom:10px;">Why this game?</div>
+    <div id="explainText" style="color:var(--text2); font-size:0.9rem;"></div>
+    <button onclick="closeExplain()" style="margin-top:12px;" class="btn-primary">Close</button>
+  </div>
+</div>
+
+</body>
+</html>
