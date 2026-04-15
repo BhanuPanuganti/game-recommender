@@ -1,0 +1,25 @@
+# Game Recommender System — Merged V3
+# Install: pip install -r requirements.txt
+
+# ── Core ───────────────────────────────────────────────────────────────────────
+flask>=2.3.0
+pandas>=1.5.0
+numpy>=1.23.0
+scikit-learn>=1.2.0
+
+# ── NLP / Embeddings ───────────────────────────────────────────────────────────
+sentence-transformers>=2.2.0
+torch>=1.13.0
+transformers>=4.30.0
+
+# ── Fast Search Index ──────────────────────────────────────────────────────────
+faiss-cpu>=1.7.0          # Use faiss-gpu if GPU available
+
+# ── Web ────────────────────────────────────────────────────────────────────────
+gunicorn>=20.1.0          # Production WSGI server
+flask-cors>=4.0.0         # Cross-origin support (optional)
+
+# ── Utilities ──────────────────────────────────────────────────────────────────
+requests>=2.28.0          # Steam API fetching
+tqdm>=4.65.0              # Progress bars
+python-dotenv>=1.0.0      # Environment variable management

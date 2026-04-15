@@ -1,0 +1,19 @@
+# Secrets — never commit
+.env
+
+# Large data/model files
+*.npy
+*.csv
+*.json
+faiss.index
+checkpoints/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Logs
+*.log
