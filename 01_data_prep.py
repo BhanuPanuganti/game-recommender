@@ -27,12 +27,13 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Map Steam text ratings to numeric scores so the model can use them
+# Map Steam text ratings to numeric scores, following Steam's own ordering:
+#   Positive (80-100% positive, few reviews) ranks ABOVE Mostly Positive (70-79%).
 RATING_MAP = {
     "Overwhelmingly Positive": 5.0,
     "Very Positive":           4.5,
-    "Mostly Positive":         4.0,
-    "Positive":                3.5,
+    "Positive":                4.0,
+    "Mostly Positive":         3.5,
     "Mixed":                   3.0,
     "Mostly Negative":         2.0,
     "Negative":                1.5,
@@ -127,10 +128,15 @@ class DataPreparation:
             "price_final": "price",
         })
 
-        # Extract year from date_release (format: DD-MM-YYYY or YYYY-MM-DD)
-        self.df["release_year"] = pd.to_datetime(
-            self.df["date_release"], dayfirst=True, errors="coerce"
-        ).dt.year
+        # Extract year from date_release. Parse ISO (YYYY-MM-DD) first; only fall back
+        # to day-first parsing for rows that didn't match, so ISO dates are never
+        # misread as DD-MM.
+        raw_dates = self.df["date_release"].astype(str)
+        dates = pd.to_datetime(raw_dates, format="%Y-%m-%d", errors="coerce")
+        missing = dates.isna()
+        if missing.any():
+            dates[missing] = pd.to_datetime(raw_dates[missing], dayfirst=True, errors="coerce")
+        self.df["release_year"] = dates.dt.year
 
         # Convert text rating -> numeric using the rating map
         # Also keep positive_ratio as a secondary numeric score
@@ -220,9 +226,10 @@ class DataPreparation:
         return self.df
 
     def filter_invalid(self) -> pd.DataFrame:
-        """Drop rows with no title."""
+        """Drop rows with no title (astype(str) turns missing titles into "nan")."""
         before = len(self.df)
-        self.df = self.df[self.df["title"].str.strip() != ""]
+        t = self.df["title"].str.strip()
+        self.df = self.df[(t != "") & (t.str.lower() != "nan")]
         logger.info(f"Dropped {before - len(self.df)} rows with empty title.")
         return self.df
 

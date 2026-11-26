@@ -1,23 +1,26 @@
 """
-repair_checkpoint.py — Checkpoint Recovery Utility (V2)
+repair_checkpoint.py — Checkpoint Recovery Utility (V3)
 =========================================================
-Validates and repairs corrupted embedding checkpoint files.
-Run this if 02_build_and_embed.py crashes mid-generation.
+Validates and repairs the embedding checkpoint written by 02_build_and_embed.py.
+
+Checkpoint format (must match 02_build_and_embed.py):
+    checkpoints/embedding_checkpoint_meta.pkl  -> {timestamp, model_name, games_processed, game_ids}
+    checkpoints/checkpoint_embs.npy            -> float32 array (games_processed, dim)
 
 Usage:
-    python repair_checkpoint.py                          # Auto-detect and repair
-    python repair_checkpoint.py --checkpoint path.pkl   # Specific checkpoint
-    python repair_checkpoint.py --list                  # List all checkpoints
-    python repair_checkpoint.py --merge a.pkl b.pkl     # Merge two checkpoints
+    python repair_checkpoint.py            # Validate the checkpoint
+    python repair_checkpoint.py --repair   # Fix NaN/Inf, dtype and length mismatches in place
+    python repair_checkpoint.py --resume   # Validate, then re-run 02_build_and_embed.py
 """
 
 import argparse
-import glob
+import importlib.util
 import logging
 import os
 import pickle
+import shutil
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, Tuple
 
 import numpy as np
 
@@ -25,295 +28,137 @@ logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
 CHECKPOINT_DIR = "checkpoints"
+META_NAME = "embedding_checkpoint_meta.pkl"
+EMBS_NAME = "checkpoint_embs.npy"
 
 
 class CheckpointRepair:
-    """Validates, repairs, and merges embedding checkpoints."""
-
     def __init__(self, checkpoint_dir: str = CHECKPOINT_DIR):
-        self.checkpoint_dir = checkpoint_dir
-        os.makedirs(checkpoint_dir, exist_ok=True)
+        self.meta_path = os.path.join(checkpoint_dir, META_NAME)
+        self.embs_path = os.path.join(checkpoint_dir, EMBS_NAME)
 
-    # ── Discovery ──────────────────────────────────────────────────────────────
-
-    def list_checkpoints(self) -> List[dict]:
-        """List all available checkpoints with metadata."""
-        pattern = os.path.join(self.checkpoint_dir, "*.pkl")
-        files = sorted(glob.glob(pattern))
-
-        results = []
-        for f in files:
-            try:
-                with open(f, "rb") as fh:
-                    data = pickle.load(fh)
-                results.append({
-                    "file": f,
-                    "timestamp": data.get("timestamp", "unknown"),
-                    "model_name": data.get("model_name", "unknown"),
-                    "games_processed": data.get("games_processed", "?"),
-                    "embedding_shape": (
-                        np.array(data["embeddings"]).shape
-                        if "embeddings" in data
-                        else "missing"
-                    ),
-                    "status": "valid",
-                })
-            except Exception as e:
-                results.append({"file": f, "status": f"corrupted: {e}"})
-
-        return results
-
-    # ── Loading ────────────────────────────────────────────────────────────────
-
-    def load_checkpoint(self, checkpoint_file: str) -> dict:
-        """Load and return checkpoint data."""
-        if not os.path.exists(checkpoint_file):
-            raise FileNotFoundError(f"Checkpoint not found: {checkpoint_file}")
-        with open(checkpoint_file, "rb") as f:
-            return pickle.load(f)
-
-    # ── Validation ─────────────────────────────────────────────────────────────
-
-    def validate_checkpoint(self, checkpoint: dict) -> tuple:
-        """
-        Validate checkpoint integrity.
-
-        Returns:
-            (is_valid: bool, issues: list[str])
-        """
+    def load(self) -> Tuple[Optional[dict], Optional[np.ndarray], list]:
         issues = []
-
-        if "embeddings" not in checkpoint:
-            issues.append("Missing 'embeddings' key")
-        elif not isinstance(checkpoint["embeddings"], np.ndarray):
-            try:
-                checkpoint["embeddings"] = np.array(checkpoint["embeddings"], dtype=np.float32)
-            except Exception as e:
-                issues.append(f"Cannot convert embeddings to numpy: {e}")
-
-        if "game_ids" not in checkpoint:
-            issues.append("Missing 'game_ids' key")
-
-        if "embeddings" in checkpoint and "game_ids" in checkpoint:
-            embs = checkpoint["embeddings"]
-            ids = checkpoint["game_ids"]
-            if hasattr(embs, "shape") and len(ids) != embs.shape[0]:
-                issues.append(
-                    f"Shape mismatch: {embs.shape[0]} embeddings vs {len(ids)} game_ids"
-                )
-
-        if "embeddings" in checkpoint and isinstance(checkpoint["embeddings"], np.ndarray):
-            embs = checkpoint["embeddings"]
-            nan_count = int(np.isnan(embs).sum())
-            inf_count = int(np.isinf(embs).sum())
-            if nan_count > 0:
-                issues.append(f"{nan_count} NaN values in embeddings")
-            if inf_count > 0:
-                issues.append(f"{inf_count} Inf values in embeddings")
-
-        return len(issues) == 0, issues
-
-    # ── Repair ─────────────────────────────────────────────────────────────────
-
-    def repair_corrupted_checkpoint(self, checkpoint_file: str) -> Optional[dict]:
-        """
-        Attempt to repair a corrupted checkpoint.
-
-        Strategies:
-        1. Convert embeddings to proper dtype
-        2. Replace NaN/Inf with zeros
-        3. Truncate to matched length if game_ids and embeddings differ
-        4. Reconstruct missing metadata
-
-        Returns:
-            Repaired checkpoint dict, or None if repair failed
-        """
-        logger.info(f"Attempting repair: {checkpoint_file}")
-
-        try:
-            checkpoint = self.load_checkpoint(checkpoint_file)
-        except Exception as e:
-            logger.error(f"Cannot open checkpoint: {e}")
-            return None
-
-        is_valid, issues = self.validate_checkpoint(checkpoint)
-        if is_valid:
-            logger.info("Checkpoint is already valid — no repair needed.")
-            return checkpoint
-
-        logger.warning(f"Issues found: {issues}")
-        repaired = dict(checkpoint)
-
-        # Strategy 1: Ensure embeddings are numpy float32
-        if "embeddings" in repaired:
-            try:
-                repaired["embeddings"] = np.array(
-                    repaired["embeddings"], dtype=np.float32
-                )
-            except Exception as e:
-                logger.error(f"Cannot convert embeddings: {e}")
-                return None
-
-        # Strategy 2: Replace NaN/Inf
-        if isinstance(repaired.get("embeddings"), np.ndarray):
-            embs = repaired["embeddings"]
-            nan_mask = ~np.isfinite(embs)
-            if nan_mask.any():
-                embs[nan_mask] = 0.0
-                repaired["embeddings"] = embs
-                logger.info(f"Replaced {nan_mask.sum()} NaN/Inf values with 0.")
-
-        # Strategy 3: Truncate to matching length
-        if "embeddings" in repaired and "game_ids" in repaired:
-            embs = repaired["embeddings"]
-            ids = repaired["game_ids"]
-            min_len = min(len(ids), embs.shape[0])
-            if len(ids) != embs.shape[0]:
-                logger.warning(f"Truncating to {min_len} (was embs={embs.shape[0]}, ids={len(ids)})")
-                repaired["embeddings"] = embs[:min_len]
-                repaired["game_ids"] = ids[:min_len]
-                repaired["games_processed"] = min_len
-
-        # Strategy 4: Fill missing metadata
-        if "timestamp" not in repaired:
-            repaired["timestamp"] = datetime.now().isoformat()
-        if "games_processed" not in repaired and "game_ids" in repaired:
-            repaired["games_processed"] = len(repaired["game_ids"])
-
-        is_valid, remaining_issues = self.validate_checkpoint(repaired)
-        if is_valid:
-            # Save repaired checkpoint
-            repaired_file = checkpoint_file.replace(".pkl", "_repaired.pkl")
-            with open(repaired_file, "wb") as f:
-                pickle.dump(repaired, f)
-            logger.info(f"Repaired checkpoint saved: {repaired_file}")
-            return repaired
+        meta, embs = None, None
+        if not os.path.exists(self.meta_path):
+            issues.append(f"Missing {self.meta_path}")
         else:
-            logger.error(f"Repair failed. Remaining issues: {remaining_issues}")
-            return None
-
-    # ── Resume ─────────────────────────────────────────────────────────────────
-
-    def resume_embedding_generation(
-        self,
-        checkpoint_file: str,
-        games_file: str,
-        embeddings_output: str,
-    ) -> dict:
-        """
-        Resume embedding generation from a valid (or repaired) checkpoint.
-        Delegates to 02_build_and_embed.py's EmbeddingBuilder.
-        """
-        from build_and_embed import EmbeddingBuilder
-
-        builder = EmbeddingBuilder()
-        return builder.run_pipeline(
-            games_file=games_file,
-            output_embedding_file=embeddings_output,
-            resume=True,
-        )
-
-    # ── Merge ──────────────────────────────────────────────────────────────────
-
-    def merge_checkpoints(self, checkpoint_files: List[str], output_file: str) -> dict:
-        """
-        Merge multiple partial checkpoints into one combined checkpoint.
-        Useful when an embedding run was split across multiple sessions.
-        """
-        all_embeddings = []
-        all_game_ids = []
-
-        for f in checkpoint_files:
             try:
-                ckpt = self.load_checkpoint(f)
-                is_valid, issues = self.validate_checkpoint(ckpt)
-                if not is_valid:
-                    logger.warning(f"Skipping invalid checkpoint {f}: {issues}")
-                    continue
-                all_embeddings.append(ckpt["embeddings"])
-                all_game_ids.extend(ckpt["game_ids"])
-                logger.info(f"Merged {len(ckpt['game_ids'])} games from {f}")
+                with open(self.meta_path, "rb") as f:
+                    meta = pickle.load(f)
             except Exception as e:
-                logger.warning(f"Could not load {f}: {e}")
+                issues.append(f"Cannot read metadata: {e}")
+        if not os.path.exists(self.embs_path):
+            issues.append(f"Missing {self.embs_path}")
+        else:
+            try:
+                embs = np.load(self.embs_path)
+            except Exception as e:
+                issues.append(f"Cannot read embeddings: {e}")
+        return meta, embs, issues
 
-        if not all_embeddings:
-            return {"error": "No valid checkpoints to merge"}
+    def validate(self, meta: Optional[dict], embs: Optional[np.ndarray]) -> list:
+        issues = []
+        if meta is None or embs is None:
+            return issues
+        ids = meta.get("game_ids", [])
+        if not ids:
+            issues.append("Metadata has no game_ids")
+        if embs.ndim != 2:
+            issues.append(f"Embeddings should be 2-D, got shape {embs.shape}")
+            return issues
+        if len(ids) != embs.shape[0]:
+            issues.append(f"Shape mismatch: {embs.shape[0]} embeddings vs {len(ids)} game_ids")
+        if meta.get("games_processed") != embs.shape[0]:
+            issues.append(f"games_processed={meta.get('games_processed')} but {embs.shape[0]} rows")
+        if embs.dtype != np.float32:
+            issues.append(f"dtype is {embs.dtype}, expected float32")
+        bad = int((~np.isfinite(embs)).sum())
+        if bad:
+            issues.append(f"{bad} NaN/Inf values")
+        zero_rows = int((np.abs(embs).sum(axis=1) == 0).sum())
+        if zero_rows:
+            issues.append(f"{zero_rows} all-zero rows (those games will match nothing)")
+        return issues
 
-        merged_embeddings = np.vstack(all_embeddings)
-        merged = {
-            "embeddings": merged_embeddings,
-            "game_ids": all_game_ids,
-            "games_processed": len(all_game_ids),
-            "timestamp": datetime.now().isoformat(),
-            "merged_from": checkpoint_files,
-        }
+    def report(self) -> bool:
+        meta, embs, issues = self.load()
+        issues += self.validate(meta, embs)
+        if meta:
+            print(f"  model:           {meta.get('model_name')}")
+            print(f"  timestamp:       {meta.get('timestamp')}")
+            print(f"  games_processed: {meta.get('games_processed')}")
+        if embs is not None:
+            print(f"  embeddings:      {embs.shape} {embs.dtype}")
+        if issues:
+            print("  Issues:\n    - " + "\n    - ".join(issues))
+        else:
+            print("  Checkpoint is valid.")
+        return not issues
 
-        with open(output_file, "wb") as f:
-            pickle.dump(merged, f)
+    def repair(self) -> bool:
+        meta, embs, issues = self.load()
+        if meta is None or embs is None:
+            logger.error(f"Cannot repair: {issues}")
+            return False
 
-        report = {
-            "merged_games": len(all_game_ids),
-            "embedding_shape": str(merged_embeddings.shape),
-            "output": output_file,
-        }
-        logger.info(f"Merge complete: {report}")
-        return report
+        for p in (self.meta_path, self.embs_path):
+            shutil.copy2(p, p + ".bak")
+        logger.info("Backups written (*.bak).")
+
+        embs = np.asarray(embs, dtype=np.float32)
+        bad = ~np.isfinite(embs)
+        if bad.any():
+            embs[bad] = 0.0
+            logger.info(f"Replaced {int(bad.sum())} NaN/Inf values with 0.")
+
+        ids = list(meta.get("game_ids", []))
+        n = min(len(ids), embs.shape[0])
+        if len(ids) != embs.shape[0]:
+            logger.warning(f"Truncating to {n} rows (embs={embs.shape[0]}, ids={len(ids)}).")
+        meta["game_ids"] = ids[:n]
+        meta["games_processed"] = n
+        meta["timestamp"] = datetime.now().isoformat()
+        meta["repaired"] = True
+        embs = embs[:n]
+
+        with open(self.meta_path, "wb") as f:
+            pickle.dump(meta, f)
+        np.save(self.embs_path, embs)
+
+        remaining = self.validate(meta, embs)
+        remaining = [i for i in remaining if "all-zero" not in i]
+        if remaining:
+            logger.error(f"Remaining issues: {remaining}")
+            return False
+        logger.info("Checkpoint repaired. Note: 02_build_and_embed.py only reuses it if its "
+                    "game_ids match the current CSV exactly; otherwise it re-encodes everything.")
+        return True
 
 
-# ── CLI ────────────────────────────────────────────────────────────────────────
+def resume():
+    """Re-run the embedding stage (it reuses the checkpoint when it matches the CSV)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "02_build_and_embed.py")
+    spec = importlib.util.spec_from_file_location("build_and_embed", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.EmbeddingBuilder().run(resume=True)
+
 
 def main():
     parser = argparse.ArgumentParser(description="Checkpoint Repair Utility")
-    parser.add_argument("--checkpoint", help="Path to checkpoint file to repair")
-    parser.add_argument("--list", action="store_true", help="List all checkpoints")
-    parser.add_argument("--merge", nargs="+", help="Checkpoint files to merge")
-    parser.add_argument("--merge-output", default="checkpoints/merged.pkl")
     parser.add_argument("--checkpoint-dir", default=CHECKPOINT_DIR)
+    parser.add_argument("--repair", action="store_true", help="Repair the checkpoint in place (backs up first)")
+    parser.add_argument("--resume", action="store_true", help="Re-run 02_build_and_embed.py afterwards")
     args = parser.parse_args()
 
-    repair = CheckpointRepair(checkpoint_dir=args.checkpoint_dir)
-
-    if args.list:
-        checkpoints = repair.list_checkpoints()
-        if not checkpoints:
-            print("No checkpoints found.")
-        for c in checkpoints:
-            print(f"\n  File: {c['file']}")
-            for k, v in c.items():
-                if k != "file":
-                    print(f"    {k}: {v}")
-
-    elif args.merge:
-        result = repair.merge_checkpoints(args.merge, args.merge_output)
-        print(f"\nMerge result: {result}")
-
-    elif args.checkpoint:
-        result = repair.repair_corrupted_checkpoint(args.checkpoint)
-        if result:
-            print(f"\nRepair successful. games_processed={result.get('games_processed')}")
-        else:
-            print("\nRepair failed. Consider starting embedding generation from scratch.")
-
-    else:
-        # Auto-detect latest checkpoint and validate
-        checkpoints = repair.list_checkpoints()
-        if not checkpoints:
-            print("No checkpoints found in", args.checkpoint_dir)
-            return
-
-        latest = checkpoints[-1]
-        print(f"\nLatest checkpoint: {latest['file']}")
-        print(f"Status: {latest['status']}")
-
-        if "corrupted" in str(latest["status"]):
-            print("\nAttempting repair...")
-            result = repair.repair_corrupted_checkpoint(latest["file"])
-            if result:
-                print("Repair successful!")
-            else:
-                print("Repair failed.")
-        else:
-            print("Checkpoint is valid — no repair needed.")
+    cr = CheckpointRepair(args.checkpoint_dir)
+    print("\nCheckpoint status:")
+    ok = cr.report()
+    if args.repair and not ok:
+        ok = cr.repair()
+    if args.resume:
+        print(resume())
 
 
 if __name__ == "__main__":

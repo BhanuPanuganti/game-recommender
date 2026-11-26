@@ -51,6 +51,7 @@ class EmbeddingBuilder:
         self.model_name = model_name
         self.batch_size = batch_size
         self.model = None
+        self.device = "cpu"
         self.df: Optional[pd.DataFrame] = None
         self.embeddings: Optional[np.ndarray] = None
         os.makedirs(CHECKPOINT_DIR, exist_ok=True)
@@ -105,6 +106,7 @@ class EmbeddingBuilder:
             from sentence_transformers import SentenceTransformer
             self.model = SentenceTransformer(self.model_name)
             device = "cuda" if torch.cuda.is_available() else "cpu"
+            self.device = device
             logger.info(f"GPU available: {torch.cuda.is_available()}")
             if torch.cuda.is_available():
                 logger.info(f"GPU name: {torch.cuda.get_device_name(0)}")
@@ -152,6 +154,13 @@ class EmbeddingBuilder:
                 
             games_processed = ckpt.get("games_processed", 0)
             partial_embs = np.load(CHECKPOINT_EMBS)
+
+            # The checkpoint is only reusable if it was built from the SAME games in the
+            # SAME order — otherwise rows of embeddings.npy would point at the wrong game.
+            current_ids = self.df["game_id"].tolist() if self.df is not None else []
+            if ckpt.get("game_ids") != current_ids or partial_embs.shape[0] != len(current_ids):
+                logger.info("Checkpoint was built from a different game list. Ignoring.")
+                return 0, None
             
             logger.info(f"Resuming from checkpoint ({games_processed} games done).")
             return games_processed, partial_embs
@@ -172,8 +181,8 @@ class EmbeddingBuilder:
         Removes inefficient manual loop and leverages GPU properly.
         """
 
-        if start_idx > 0:
-            logger.warning(f"Checkpoint resume detected at {start_idx}, but full re-encoding will be done for speed.")
+        # Note: partial resume isn't implemented — a checkpoint is only reused when it
+        # already covers every game (see load_checkpoint); otherwise we re-encode all.
 
         logger.info(f"Encoding {len(texts)} texts using batch_size={self.batch_size}...")
 
@@ -186,19 +195,21 @@ class EmbeddingBuilder:
                 show_progress_bar=True,
                 normalize_embeddings=False,
                 convert_to_numpy=True,
-                device="cuda",
+                device=self.device,
             )
 
         except RuntimeError as e:
             if "out of memory" in str(e).lower():
-                logger.warning("⚠️ CUDA OOM — retrying with smaller batch_size=32...")
+                logger.warning("CUDA OOM — retrying with smaller batch_size=32...")
                 torch.cuda.empty_cache()
 
                 embeddings = self.model.encode(
                     texts,
-                    batch_size=64,
+                    batch_size=32,
                     show_progress_bar=True,
-                    normalize_embeddings=False
+                    normalize_embeddings=False,
+                    convert_to_numpy=True,
+                    device=self.device,
                 )
             else:
                 raise e

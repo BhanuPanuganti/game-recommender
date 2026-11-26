@@ -348,12 +348,100 @@
       color: var(--text2);
       border-radius: 4px;
       cursor: pointer;
+      transition: all .15s;
+    }
+    .btn-why:hover { border-color: var(--acc); color: var(--acc); }
+    .btn-why:disabled { opacity: .5; cursor: not-allowed; }
+
+    /* ── Explain Modal ───────────────────────────────── */
+    #explainModal {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,.75);
+      display: none; align-items: center; justify-content: center;
+      z-index: 999; padding: 16px;
+    }
+    .em-box {
+      background: var(--card);
+      border: 1px solid var(--bdr);
+      border-radius: 12px;
+      width: 100%; max-width: 480px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0,0,0,.6);
+    }
+    .em-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 20px 14px;
+      border-bottom: 1px solid var(--bdr);
+    }
+    .em-title {
+      font-family: var(--fh); font-size: 1rem; font-weight: 700;
+      letter-spacing: .06em; text-transform: uppercase; color: var(--text);
+    }
+    .em-close {
+      background: none; border: none; color: var(--muted);
+      font-size: 1.2rem; cursor: pointer; line-height: 1; padding: 2px 4px;
+      border-radius: 4px; transition: color .15s;
+    }
+    .em-close:hover { color: var(--text); }
+    .em-body { padding: 18px 20px 20px; }
+
+    /* game-vs-game comparison header */
+    .em-games {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 14px;
+    }
+    .em-game-name {
+      flex: 1; font-size: .78rem; font-weight: 600; color: var(--text2);
+      text-align: center; line-height: 1.3;
+    }
+    .em-game-name span { color: var(--text); }
+    .em-vs {
+      font-family: var(--fh); font-size: .75rem; color: var(--muted);
+      letter-spacing: .08em; flex-shrink: 0;
     }
 
-    .btn-why:hover {
-      border-color: var(--acc);
-      color: var(--acc);
+    /* similarity meter */
+    .em-score-row {
+      display: flex; align-items: center; gap: 10px;
+      margin-bottom: 14px;
     }
+    .em-score-label { font-size: .72rem; color: var(--muted); white-space: nowrap; }
+    .em-score-track {
+      flex: 1; height: 6px; background: var(--bdr); border-radius: 99px; overflow: hidden;
+    }
+    .em-score-fill {
+      height: 100%; border-radius: 99px;
+      background: linear-gradient(90deg, var(--acc2), var(--acc));
+      transition: width .4s ease;
+    }
+    .em-score-pct {
+      font-size: .72rem; font-weight: 700; color: var(--acc);
+      white-space: nowrap; min-width: 34px; text-align: right;
+    }
+
+    /* shared tags */
+    .em-tags-label { font-size: .7rem; color: var(--muted); margin-bottom: 7px; letter-spacing: .04em; }
+    .em-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 14px; }
+    .em-tag {
+      font-size: .68rem; padding: 3px 8px; border-radius: 99px;
+      background: var(--acc-dim); color: var(--acc);
+      border: 1px solid rgba(93,184,240,.2);
+    }
+
+    /* explanation text */
+    .em-divider { border: none; border-top: 1px solid var(--bdr); margin: 0 0 14px; }
+    .em-explanation {
+      font-size: .875rem; color: var(--text2); line-height: 1.65;
+    }
+
+    /* vibe mode (no game header) */
+    .em-vibe-label {
+      display: inline-flex; align-items: center; gap: 5px;
+      font-size: .68rem; color: var(--muted); margin-bottom: 12px;
+      background: var(--surf); border: 1px solid var(--bdr);
+      border-radius: 99px; padding: 3px 10px;
+    }
+    .em-vibe-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--acc); flex-shrink: 0; }
   </style>
 </head>
 <body>
@@ -488,15 +576,15 @@
 
   const FEATURED_GAMES = [
     { game_id: 620,     title: 'Portal 2' },
-    { game_id: 1245620, title: 'Elden Ring' },
+    { game_id: 1262600, title: 'Need for Speed™ Rivals' },
     { game_id: 1091500, title: 'Cyberpunk 2077' },
+    { game_id: 10,     title: 'Counter-Strike' },
+    { game_id: 1174180, title: 'Red Dead Redemption 2' },
     { game_id: 413150,  title: 'Stardew Valley' },
     { game_id: 1145360, title: 'Hades' },
     { game_id: 367520,  title: 'Hollow Knight' },
-    { game_id: 1174180, title: 'Red Dead Redemption 2' },
     { game_id: 251570,  title: 'The Forest' },
     { game_id: 105600,  title: 'Terraria' },
-    { game_id: 570,     title: 'Dota 2' },
   ];
 
   const VIBE_PRESETS = [
@@ -569,23 +657,57 @@
     window.open(steamUrl(gameId), '_blank');
   }
 
-  async function whyThis(e, query, gameId) {
-  e.stopPropagation();
+  let _whyAbort = null;
 
-  showExplanation("Loading...");
+  async function whyThis(e, gameId) {
+    e.stopPropagation();
 
-  const res = await fetch(`/api/explain_vibe`, {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({
-      query: query,
-      game_id: gameId
-    })
-  });
+    // Bug 7: disable button while loading so double-clicks don't fire duplicate requests
+    const btn = e.currentTarget;
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '…';
 
-  const data = await res.json();
-  showExplanation(data.explanation);
-}
+    // Bug 6: abort any in-flight request before starting a new one
+    if (_whyAbort) _whyAbort.abort();
+    _whyAbort = new AbortController();
+    const signal = _whyAbort.signal;
+
+    showExplanation("Loading…");
+
+    try {
+      let res;
+      // Bug 4 & 5: use the right endpoint per tab
+      if (curTab === 'game' && curGame) {
+        // Game tab: real dot-product similarity between two known games
+        res = await fetch(
+          `/api/explain?game_id=${curGame.game_id}&similar_game_id=${gameId}`,
+          { signal }
+        );
+      } else {
+        // Vibe / Genre tab: explain why the game matches the search query
+        res = await fetch('/api/explain_vibe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: currentQuery, game_id: gameId }),
+          signal,
+        });
+      }
+
+      // Bug 3: check HTTP status before parsing
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      // Pass full data object so modal can render structured content
+      showExplanation(data);
+    } catch (err) {
+      if (err.name === 'AbortError') return; // modal was closed — silently drop
+      console.error('whyThis error', err);
+      showExplanation('Could not load explanation. Please try again.');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
 
   // ── Reset handlers ─────────────────────────────────────────────────────────
   function resetTab(tab){
@@ -698,7 +820,7 @@
         gsDrop.classList.add('on'); return;
       }
       gsDrop.innerHTML = dropList.map((g, i) => {
-        const pi   = pInfo(g.price, g.steam_features || '');
+        const pi   = pInfo(g.price, (g.steam_features || '') + ',' + (g.tags || ''));
         const meta = [
           g.release_year,
           g.rating_label,
@@ -741,7 +863,7 @@
         </div>`;
 
       $('hname').textContent = g.title || '';
-      const pi = pInfo(g.price, g.steam_features);
+      const pi = pInfo(g.price, (g.steam_features || '') + ',' + (g.tags || ''));
       $('hbadges').innerHTML = [
         g.rating_label ? `<span class="bdg ${rBdg(g.rating_label)}">${esc(g.rating_label)}</span>` : '',
         `<span class="bdg ${pi.free ? 'bdg-free' : 'bdg-price'}">${pi.lbl}</span>`,
@@ -789,6 +911,7 @@
   async function doGenreSearch(){
     const genre = $('genreInput').value.trim();
     if (!genre){ resultsEl('genre').innerHTML = ''; showDiscovery(); return; }
+    currentQuery = genre;  // Fix: genre tab must expose its query for "Why this?"
     
     showLoad();
     try {
@@ -867,9 +990,9 @@
 
   // ── Render helpers ─────────────────────────────────────────────────────────
   function cardHtml(g, showSim, maxScore = 1){
-    const pi = pInfo(g.price, g.steam_features);
+    const pi = pInfo(g.price, (g.steam_features || '') + ',' + (g.tags || ''));
     let uiPercent = 0;
-    if (g.similarity_score) uiPercent = Math.max(65, Math.round((g.similarity_score / maxScore) * 99));
+    if (g.similarity_score && maxScore > 0) uiPercent = Math.max(0, Math.round((g.similarity_score / maxScore) * 100));  // relative to best result; scores are raw dot products
     const topTags = (g.tags||'').split(',').map(t => t.trim().replace(/-/g,' ')).filter(Boolean).slice(0,4).join(' · ');
     // All recommended cards open their own Steam page on click
     return `
@@ -894,7 +1017,7 @@
           Steam
         </button>
 
-        <button class="btn-why" onclick="whyThis(event, '${escJ(currentQuery)}', ${g.game_id})">
+        <button class="btn-why" onclick="whyThis(event, ${g.game_id})">
           Why this?
         </button>
       </div>
@@ -946,7 +1069,7 @@
               <div class="vibe-card-icon">🎯</div><h4>Competitive Multiplayer</h4>
               <p>Quick matchmaking, ranked ladders, and plenty of grudge rematches.</p>
             </div>
-            <div class="vibe-card" onclick="setTab('genre');$('genreInput').value='Indie';doGenreSearch()">
+            <div class="vibe-card" onclick="setTab('vibe');$('vibeInput').value='Creative ideas, unique mechanics, and hidden hits waiting to be discovered.';doVibeSearch()">
               <div class="vibe-card-icon">💡</div><h4>Hidden Indie Gems</h4>
               <p>Under the radar titles with outsized ideas and heart.</p>
             </div>
@@ -1014,39 +1137,81 @@
     showDiscovery();
   });
 
-function showExplanation(text) {
-  $('explainText').textContent = text;
-  $('explainModal').style.display = 'flex';
+function showExplanation(data) {
+  const modal = $('explainModal');
+  const body  = $('emBody');
+
+  if (typeof data === 'string') {
+    // loading / error state — plain text
+    body.innerHTML = `<div class="em-explanation">${esc(data)}</div>`;
+    modal.style.display = 'flex';
+    return;
+  }
+
+  const isGame = !!(data.game && data.similar_game);
+  let html = '';
+
+  if (isGame) {
+    // ── game-vs-game ──────────────────────────────────────────────
+    // Cosine similarity (0-1). The raw dot-product score is ~15-30, so the old
+    // "score * 78" formula pinned every match at 99%.
+    const rawPct = (typeof data.cosine_similarity === 'number')
+      ? Math.max(0, Math.min(100, Math.round(data.cosine_similarity * 100)))
+      : null;
+
+    html += `<div class="em-games">
+      <div class="em-game-name"><span>${esc(data.game)}</span></div>
+      <div class="em-vs">VS</div>
+      <div class="em-game-name"><span>${esc(data.similar_game)}</span></div>
+    </div>`;
+
+    if (rawPct !== null) {
+      const pctLabel = rawPct + '%';
+      html += `<div class="em-score-row">
+        <div class="em-score-label">Match</div>
+        <div class="em-score-track"><div class="em-score-fill" style="width:${rawPct}%"></div></div>
+        <div class="em-score-pct">${pctLabel}</div>
+      </div>`;
+    }
+
+    if (data.shared_tags && data.shared_tags.length) {
+      html += `<div class="em-tags-label">SHARED TAGS</div>
+        <div class="em-tags">
+          ${data.shared_tags.slice(0,10).map(t => `<span class="em-tag">${esc(t)}</span>`).join('')}
+        </div>`;
+    }
+
+    html += `<hr class="em-divider">`;
+  } else {
+    // ── vibe / genre ──────────────────────────────────────────────
+    html += `<div class="em-vibe-label"><span class="em-vibe-dot"></span>Semantic match</div>`;
+  }
+
+  html += `<div class="em-explanation">${esc(data.explanation || 'No explanation available.')}</div>`;
+  if (data.explanation_source === 'fallback') {
+    // Make it obvious when the AI wasn't used (reason is in the API response / server logs)
+    html += `<div class="em-tags-label" style="margin-top:10px" title="${esc(data.llm_error || '')}">Basic explanation — AI explanation unavailable right now</div>`;
+  }
+  body.innerHTML = html;
+  modal.style.display = 'flex';
 }
 
 function closeExplain() {
   $('explainModal').style.display = 'none';
+  if (_whyAbort) { _whyAbort.abort(); _whyAbort = null; }
 }
 
 </script>
 
-  <div id="explainModal" style="
-  position:fixed;
-  inset:0;
-  background:rgba(0,0,0,0.7);
-  display:none;
-  align-items:center;
-  justify-content:center;
-  z-index:999;
-">
-  <div style="
-    background:var(--card);
-    border:1px solid var(--bdr);
-    padding:20px;
-    max-width:500px;
-    border-radius:8px;
-    text-align:left;
-  ">
-    <div style="font-family:var(--fh); margin-bottom:10px;">Why this game?</div>
-    <div id="explainText" style="color:var(--text2); font-size:0.9rem;"></div>
-    <button onclick="closeExplain()" style="margin-top:12px;" class="btn-primary">Close</button>
+  <div id="explainModal">
+    <div class="em-box">
+      <div class="em-header">
+        <div class="em-title">Why this game?</div>
+        <button class="em-close" onclick="closeExplain()" aria-label="Close">✕</button>
+      </div>
+      <div class="em-body" id="emBody"></div>
+    </div>
   </div>
-</div>
 
 </body>
 </html>

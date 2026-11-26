@@ -15,8 +15,8 @@ to extract nothing. A keyword matcher handles the cases that actually matter
 Example:
   Input:  "dark atmospheric co-op RPG with friends"
   Output: {
-      "steam_features": ["co-op", "online-co-op"],
-      "clean_query": "dark atmospheric RPG with friends",
+      "steam_features": ["co-op"],
+      "clean_query": "dark atmospheric RPG",
       "method": "keyword"
   }
 """
@@ -24,39 +24,40 @@ Example:
 import re
 
 
-# Keyword groups → steam feature tags they imply
-# Each entry: (list of trigger phrases, list of tags to assign)
+# Keyword groups -> feature names they imply.
+# Feature names are the keys of data_loader.FEATURE_TOKENS, which matches them
+# against BOTH a game's tags and its steam_features.
 _FEATURE_RULES = [
     # Co-op
     (["co-op", "coop", "co op", "cooperative", "with friends", "play together",
-      "couch co", "local co", "2 player", "2player", "two player"],
+      "2 player", "2player", "two player"],
      ["co-op"]),
 
     (["online co", "online coop", "online co-op", "play online together"],
      ["co-op", "online-co-op"]),
 
-    (["couch co", "couch coop", "local co-op", "local coop", "split screen co",
+    (["couch co", "couch coop", "local co-op", "local coop", "local co", "split screen co",
       "sofa co", "same screen"],
-     ["co-op", "shared/split-screen-co-op"]),
+     ["co-op", "local-co-op"]),
 
     # PvP / competitive
     (["pvp", "player vs player", "player versus player", "competitive multiplayer",
       "versus mode", "fight other players"],
-     ["pvp", "online-pvp"]),
+     ["pvp"]),
 
     # General multiplayer
     (["multiplayer", "multi-player", "multi player", "play with others",
       "online multiplayer"],
-     ["multi-player"]),
+     ["multiplayer"]),
 
-    # Split screen
+    # Split screen / couch
     (["split screen", "splitscreen", "split-screen", "local multiplayer",
       "same couch", "same tv"],
-     ["shared/split-screen"]),
+     ["split-screen"]),
 
     # MMO
     (["mmo", "massively multiplayer", "massive multiplayer", "mmorpg"],
-     ["massively-multiplayer", "mmo"]),
+     ["mmo"]),
 
     # Free to play
     (["free to play", "free-to-play", "f2p", "free game", "no cost", "costs nothing",
@@ -66,20 +67,20 @@ _FEATURE_RULES = [
     # VR
     (["vr", "virtual reality", "oculus", "vr headset", "meta quest", "htc vive",
       "valve index", "psvr"],
-     ["vr-supported"]),
+     ["vr"]),
 
     # Early access
     (["early access", "in development", "still in dev", "game preview"],
      ["early-access"]),
 
-    # Controller
+    # Gamepad support
     (["controller", "gamepad", "joystick", "control pad"],
-     ["tracked-controller-support"]),
+     ["controller"]),
 
     # Singleplayer (explicit)
     (["single player", "singleplayer", "single-player", "solo game", "play alone",
       "solo only"],
-     ["single-player"]),
+     ["singleplayer"]),
 
     # Mods
     (["mods", "modding", "moddable", "steam workshop", "mod support"],
@@ -105,7 +106,7 @@ _STRIP_PHRASES = [
     "competitive multiplayer",
     "early access", "in development", "still in dev", "game preview",
     "steam workshop", "mod support",
-    "controller", "gamepad", "joystick",
+    "controller support", "gamepad support", "controller", "gamepad", "joystick",
     "mmorpg", "mmo",
     "pvp", "f2p", "vr",
     "solo game", "solo only",
@@ -147,9 +148,17 @@ class FeatureExtractor:
         for phrase in _STRIP_PHRASES:
             clean = re.sub(r"\b" + re.escape(phrase) + r"\b", "", clean, flags=re.IGNORECASE)
 
-        # Collapse leftover whitespace and punctuation
-        lean = re.sub(r"\b(on|with|for|in|and)\s*$", "", clean, flags=re.IGNORECASE).strip()
-        
+        # Collapse leftover whitespace/punctuation, then drop connectors left
+        # dangling at either end by stripping ("rpg with" -> "rpg").
+        clean = re.sub(r"\s+", " ", clean)
+        clean = re.sub(r"\s+([,.!?])", r"\1", clean).strip(" ,.-")
+        connector = r"(on|with|for|in|and|a|an|that|has|have)"
+        prev = None
+        while prev != clean:
+            prev = clean
+            clean = re.sub(r"\b" + connector + r"\s*$", "", clean, flags=re.IGNORECASE).strip(" ,.-")
+            clean = re.sub(r"^" + connector + r"\b\s*", "", clean, flags=re.IGNORECASE).strip(" ,.-")
+
         if not clean:
             clean = query
 

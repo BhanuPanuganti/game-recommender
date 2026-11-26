@@ -132,20 +132,72 @@ def search_games(df: pd.DataFrame, query: str, top_n: int = 15) -> pd.DataFrame:
     return results.head(top_n)
 
 
-# ── Steam Feature Filters ──────────────────────────────────────────────────────
+# ── Game Feature Filters ───────────────────────────────────────────────────────
+#
+# Features (co-op, PvP, VR, ...) can come from two columns:
+#   steam_features — Steam's official category flags (from steam_tags.json; may be EMPTY)
+#   tags           — community tags, which also carry most of these features
+# A game has a feature if ANY of the feature's tokens appears in EITHER column.
+# Tokens are matched exactly (after splitting on commas), not as substrings.
 
+FEATURE_TOKENS: Dict[str, set] = {
+    "singleplayer":  {"singleplayer", "single-player"},
+    "multiplayer":   {"multiplayer", "multi-player", "local-multiplayer", "massively-multiplayer",
+                      "asynchronous-multiplayer", "mmo", "mmorpg", "co-op", "online-co-op",
+                      "local-co-op", "lan-co-op", "pvp", "online-pvp", "lan-pvp"},
+    "co-op":         {"co-op", "online-co-op", "local-co-op", "lan-co-op", "co-op-campaign",
+                      "shared/split-screen-co-op"},
+    "online-co-op":  {"online-co-op"},
+    "local-co-op":   {"local-co-op", "shared/split-screen-co-op"},
+    "pvp":           {"pvp", "online-pvp", "lan-pvp", "shared/split-screen-pvp"},
+    "split-screen":  {"split-screen", "shared/split-screen", "shared/split-screen-co-op",
+                      "shared/split-screen-pvp", "local-multiplayer", "4-player-local"},
+    "mmo":           {"mmo", "mmorpg", "massively-multiplayer"},
+    "free-to-play":  {"free-to-play"},
+    "early-access":  {"early-access"},
+    "vr":            {"vr", "vr-supported", "vr-only", "vr-support", "asymmetric-vr"},
+    "controller":    {"controller", "full-controller-support", "partial-controller-support"},
+    "mods":          {"moddable", "mod", "steam-workshop"},
+}
+
+# API filter keys (bool flags in the "filters" object) -> feature name
 STEAM_FEATURE_FILTERS = {
-    "singleplayer": "single-player",
-    "multiplayer":  "multi-player",
+    "singleplayer": "singleplayer",
+    "multiplayer":  "multiplayer",
     "co_op":        "co-op",
     "pvp":          "pvp",
     "online_co_op": "online-co-op",
-    "local_co_op":  "lan-co-op",
+    "local_co_op":  "local-co-op",
+    "split_screen": "split-screen",
+    "mmo":          "mmo",
     "free_to_play": "free-to-play",
     "early_access": "early-access",
-    "vr":           "vr-supported",
-    "controller":   "tracked-controller-support",
+    "vr":           "vr",
+    "controller":   "controller",
+    "mods":         "mods",
 }
+
+
+def game_tokens(tags, steam_features) -> set:
+    """All lowercase tokens from a game's tags + steam_features."""
+    out = set()
+    for col in (tags, steam_features):
+        if col is None or (isinstance(col, float) and col != col):
+            continue
+        out.update(t.strip().lower() for t in str(col).split(",") if t.strip())
+    return out
+
+
+def has_feature(tokens: set, feature: str) -> bool:
+    return bool(tokens & FEATURE_TOKENS.get(feature, {feature}))
+
+
+def feature_masks(df: pd.DataFrame) -> Dict[str, np.ndarray]:
+    """Precompute a boolean mask per feature over the whole catalog."""
+    toks = [game_tokens(t, f) for t, f in zip(df.get("tags", [""] * len(df)),
+                                               df.get("steam_features", [""] * len(df)))]
+    return {f: np.fromiter((bool(t & ft) for t in toks), dtype=bool, count=len(toks))
+            for f, ft in FEATURE_TOKENS.items()}
 
 
 def apply_filters(df: pd.DataFrame, results: List[dict], filters: Optional[dict]) -> List[dict]:
@@ -160,9 +212,9 @@ def apply_filters(df: pd.DataFrame, results: List[dict], filters: Optional[dict]
         max_year      int
         platform      str     "Windows" / "Mac" / "Linux"
 
-        Steam feature flags (bool):
-        singleplayer, multiplayer, co_op, pvp, online_co_op,
-        local_co_op, free_to_play, early_access, vr, controller
+        Feature flags (bool) — matched against tags AND steam_features:
+        singleplayer, multiplayer, co_op, pvp, online_co_op, local_co_op,
+        split_screen, mmo, free_to_play, early_access, vr, controller, mods
     """
     if not filters:
         return results
@@ -202,12 +254,11 @@ def apply_filters(df: pd.DataFrame, results: List[dict], filters: Optional[dict]
                 ok = False
 
         if ok:
-            steam_feat = str(game.get("steam_features", "")).lower()
-            for filter_key, feature_tag in STEAM_FEATURE_FILTERS.items():
-                if filters.get(filter_key) is True:
-                    if feature_tag not in steam_feat:
-                        ok = False
-                        break
+            toks = game_tokens(game.get("tags"), game.get("steam_features"))
+            for filter_key, feature in STEAM_FEATURE_FILTERS.items():
+                if filters.get(filter_key) is True and not has_feature(toks, feature):
+                    ok = False
+                    break
 
         if ok:
             filtered.append(r)

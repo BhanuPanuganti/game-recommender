@@ -25,15 +25,16 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import time
-import math  # Moved to top
-from datetime import datetime
+import math
+from datetime import datetime, timezone
 
 from flask import Flask, jsonify, render_template, request
 
 import data_loader
 from recommender import GameRecommender
 
-from llm_utils import generate_explanation
+import llm_utils
+from llm_utils import generate_vibe_explanation
 
 # ── Logging ────────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -73,8 +74,17 @@ def _check_engine():
     return None
 
 
+def _int_param(value, default: int, lo: int = 1, hi: int = 50) -> int:
+    """Parse an int query/body param; fall back to default on bad input, clamp to [lo, hi]."""
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        v = default
+    return max(lo, min(v, hi))
+
+
 def _timed_response(data: dict, status: int = 200):
-    data["timestamp"] = datetime.utcnow().isoformat() + "Z"
+    data["timestamp"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     return jsonify(data), status
 
 
@@ -103,7 +113,7 @@ def api_search():
     if not query:
         return _timed_response({"status": "error", "message": "Search query required"}, 400)
 
-    limit = min(int(request.args.get("limit", 15)), 50)
+    limit = _int_param(request.args.get("limit"), 15)
     t0 = time.perf_counter()
 
     results = data_loader.search_games(recommender.df, query, top_n=limit)
@@ -137,15 +147,20 @@ def api_recommend():
     if game_id is None:
         return _timed_response({"status": "error", "message": "game_id is required"}, 400)
 
-    k = min(int(body.get("k", 10)), 50)
+    try:
+        game_id = int(game_id)
+    except (TypeError, ValueError):
+        return _timed_response({"status": "error", "message": "game_id must be an integer"}, 400)
+
+    k = _int_param(body.get("k"), 10)
     filters = body.get("filters")
 
-    game = data_loader.get_game_by_id(recommender.df, int(game_id))
+    game = data_loader.get_game_by_id(recommender.df, game_id)
     if game is None:
         return _timed_response({"status": "error", "message": f"Game {game_id} not found"}, 404)
 
     t0 = time.perf_counter()
-    recs = recommender.get_recommendations(int(game_id), k=k, filters=filters)
+    recs = recommender.get_recommendations(game_id, k=k, filters=filters)
 
     return _timed_response({
         "status": "success",
@@ -179,14 +194,18 @@ def api_similar_games(game_id: int):
 
     Query params:
         k              (int, optional)   [default: 10]
-        min_similarity (float, optional) [default: 0.3]
+        min_similarity (float, optional) [default: 0 = off]. Scores are raw dot
+                                         products (not 0-1), so pick thresholds accordingly.
     """
     err = _check_engine()
     if err:
         return err
 
-    k = min(int(request.args.get("k", 10)), 50)
-    min_sim = float(request.args.get("min_similarity", 0.3))
+    k = _int_param(request.args.get("k"), 10)
+    try:
+        min_sim = float(request.args.get("min_similarity", 0.0))
+    except ValueError:
+        min_sim = 0.0
 
     game = data_loader.get_game_by_id(recommender.df, game_id)
     if game is None:
@@ -221,7 +240,7 @@ def api_genre_search():
     if not genre:
         return _timed_response({"status": "error", "message": "genre param required"}, 400)
 
-    k = min(int(request.args.get("k", 20)), 100)
+    k = _int_param(request.args.get("k"), 20, hi=100)
     
     # 1. Capture the max_price filter from the URL
     filters = None
@@ -265,7 +284,7 @@ def api_vibe_search():
     if not query:
         return _timed_response({"status": "error", "message": "query is required"}, 400)
 
-    k = min(int(body.get("k", 10)), 50)
+    k = _int_param(body.get("k"), 10)
     filters = body.get("filters")
 
     t0 = time.perf_counter()
@@ -328,20 +347,16 @@ def api_explain_vibe():
 
     game = data_loader.get_game_by_id(recommender.df, game_id)
     if not game:
-        return jsonify({"status": "error", "message": "Game not found"}), 404
+        return _timed_response({"status": "error", "message": "Game not found"}, 404)
 
-    # 🔥 Use query as "context"
-    explanation = generate_explanation(
-        {"title": query, "tags": query, "description": query},
-        game,
-        shared_tags=[],
-        similarity_score=0.0
-    )
+    # Use the dedicated vibe explanation function so the fallback
+    # never treats the raw search query as a game title
+    explanation, source = generate_vibe_explanation(query, game, with_source=True)
 
-    return jsonify({
-        "status": "success",
-        "explanation": explanation
-    })
+    resp = {"status": "success", "explanation": explanation, "explanation_source": source}
+    if source == "fallback":
+        resp["llm_error"] = llm_utils.llm_status()["last_error"]
+    return _timed_response(resp)
 
 @app.route("/api/health", methods=["GET"])
 def api_health():
@@ -351,7 +366,8 @@ def api_health():
         "status":        "healthy",
         "loaded_games":  recommender.loaded_games,
         "embedding_dim": recommender.embedding_dim,
-        "timestamp":     datetime.utcnow().isoformat() + "Z",
+        "llm":           llm_utils.llm_status(),   # key presence only, never the key
+        "timestamp":     datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     })
 
 
@@ -374,17 +390,4 @@ def bad_request(e):
 # ── Entry Point ────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser(description="Game Recommender")
-    parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=5000)
-    parser.add_argument("--debug", action="store_true")
-    args = parser.parse_args()
-    logger.info(f"Starting server at http://{args.host}:{args.port}")
-    app.run(host=args.host, port=args.port, debug=args.debug)
-
-
-if __name__ == "__main__":
-    import os
-    port = int(os.environ.get("PORT", 7860))
-    app.run(host="0.0.0.0", port=port)
+    print("Run via gunicorn in production")

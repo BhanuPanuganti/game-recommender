@@ -6,25 +6,54 @@
       768
     ]
   },
+  "k": 10,
   "similarity_stats": {
-    "mean": 0.3994,
-    "median": 0.3995,
-    "std": 0.0826,
-    "pct_above_0.7": 0.0003,
-    "pct_above_0.5": 0.108
+    "cosine": {
+      "mean": 0.4017,
+      "median": 0.4021,
+      "std": 0.0819,
+      "pct_above_0.5": 0.1131,
+      "pct_above_0.7": 0.0002
+    },
+    "dot_product_used_for_ranking": {
+      "mean": 17.4261,
+      "median": 17.4858,
+      "std": 3.5289
+    },
+    "embedding_norm": {
+      "mean": 6.5945,
+      "median": 6.6348,
+      "std": 0.2226
+    }
   },
-  "precision_at_10": 0.9813,
-  "ndcg_at_10": 0.8771,
-  "map_at_10": 0.2754,
-  "hit_rate_at_10": 1.0,
-  "catalog_coverage": {
-    "coverage": 0.0636,
-    "unique_recommended": 2824,
-    "total_games": 44437
+  "tag_relevance": {
+    "relevance": "tag Jaccard >= 0.25 (graded Jaccard for NDCG)",
+    "queries": 1000,
+    "scorable_queries": 991,
+    "model": {
+      "precision_at_10": 0.381,
+      "recall_at_10": 0.0046,
+      "hit_rate_at_10": 0.8819,
+      "ndcg_at_10": 0.4452,
+      "map_at_10": 0.2825,
+      "mean_jaccard_of_recs": 0.259
+    },
+    "random_baseline": {
+      "precision_at_10": 0.0447,
+      "recall_at_10": 0.0002,
+      "hit_rate_at_10": 0.3158,
+      "ndcg_at_10": 0.1566,
+      "map_at_10": 0.0157,
+      "mean_jaccard_of_recs": 0.0886
+    }
   },
-  "intra_list_diversity": 0.3702,
-  "user_recommendation_precision": {
-    "avg_positive_games_in_top10": 0.892,
-    "sample_size": 36271
+  "coverage_diversity": {
+    "catalog_coverage": 0.9559,
+    "unique_recommended": 42479,
+    "total_games": 44437,
+    "max_times_recommended": 256,
+    "gini_recommendation_counts": 0.4905,
+    "entropy_bits": 14.82,
+    "intra_list_diversity_cosine": 0.376
   }
 }

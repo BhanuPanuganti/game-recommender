@@ -85,6 +85,7 @@ class SearchTester:
         raw = self._search_emb(self.embeddings[idx], k)
 
         results = []
+        top_score = max((s for i, s in raw if i != idx), default=1.0) or 1.0
         for i, score in raw:
             if i == idx or i >= len(self.df):
                 continue
@@ -96,7 +97,7 @@ class SearchTester:
                 "title": row["title"],
                 "rating": row.get("rating_label", ""),
                 "similarity": round(score, 2),
-                "pct": round(min(score / 40, 1.0) * 100, 1),
+                "pct": round(score / top_score * 100, 1),   # relative to the top result
                 "tags": str(row.get("tags", ""))[:60]
             })
 

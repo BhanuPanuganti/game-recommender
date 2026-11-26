@@ -3,8 +3,9 @@ recommender.py — Core Recommendation Engine
 =============================================
 Handles similar-game recommendations, genre search, and vibe search.
 
-Uses brute-force dot-product similarity — at 40k × 768 dims this takes <5ms on GPU,
-making FAISS unnecessary complexity at this catalog size.
+Uses brute-force dot-product similarity on the raw (un-normalised) embeddings, as the
+multi-qa-*-dot-v1 model is trained for. At ~44k × 768 this is a few ms per query with
+numpy, so FAISS isn't needed at this catalog size. Scores are raw dot products, NOT 0-1.
 
 Dataset columns:
   game_id, title, tags, description, rating (0-5), rating_label,
@@ -49,6 +50,9 @@ class GameRecommender:
     def _load(self):
         self.df = data_loader.load_metadata(self.metadata_path)
         self.embeddings = data_loader.load_embeddings(self.embeddings_path)
+
+        # Per-feature boolean masks (co-op, pvp, vr, ...) built from tags + steam_features
+        self._feature_masks = data_loader.feature_masks(self.df)
 
         # Removed L2 Normalization here! We use raw dot-product for the multi-qa model.
         # self.embeddings is kept exactly as it was saved.
@@ -132,8 +136,11 @@ class GameRecommender:
         if idx is None:
             logger.warning(f"game_id {game_id} not found.")
             return []
-        raw = self._search(self.embeddings[idx], k * 4)
-        results = self._format(raw, exclude_idx=idx, k=k * 4)
+        # Filters are applied after retrieval, so fetch a much bigger candidate pool
+        # when they're set — otherwise a strict filter leaves only a few results.
+        pool = k * 4 if not filters else max(k * 100, 1000)
+        raw = self._search(self.embeddings[idx], pool)
+        results = self._format(raw, exclude_idx=idx, k=pool)
         if min_score:
             results = [r for r in results if r["similarity_score"] >= min_score]
         if filters:
@@ -180,8 +187,12 @@ class GameRecommender:
 
         Scoring: positive_ratio * log(user_reviews + 1)
         Supports comma-separated genres. AND logic first, OR fallback.
+        Only each game's first 5 tags are matched (Steam orders tags by votes, so
+        these are the tags that best describe the game).
         """
-        genres = [g.strip().lower() for g in genre.split(",") if g.strip()]
+        # Stored tags are lowercase and hyphenated ("open-world"), so normalise the
+        # user's input the same way ("Open World" -> "open-world").
+        genres = [re.sub(r"\s+", "-", g.strip().lower()) for g in genre.split(",") if g.strip()]
         if not genres:
             return []
 
@@ -214,7 +225,7 @@ class GameRecommender:
                 "game_id":        int(row["game_id"]),
                 "title":          str(row["title"]),
                 "tags":           str(row.get("tags", "")),
-                "tag_count":      int(row.get("tag_count") or 0),
+                "tag_count":      len([t for t in str(row.get("tags", "")).split(",") if t.strip()]),
                 "rating":         float(row.get("rating") or 0),
                 "rating_label":   str(row.get("rating_label", "")),
                 "positive_ratio": int(row.get("positive_ratio") or 0),
@@ -301,12 +312,13 @@ class GameRecommender:
         )[0].astype(np.float32)
 
         # Search
+        pool = k * 3 if not filters else max(k * 100, 1000)
         if candidate_indices is not None:
-            raw = self._search_within(q_emb, candidate_indices, k * 3)
+            raw = self._search_within(q_emb, candidate_indices, pool)
         else:
-            raw = self._search(q_emb, k * 3)
+            raw = self._search(q_emb, pool)
 
-        results = self._format(raw, exclude_idx=None, k=k * 3)
+        results = self._format(raw, exclude_idx=None, k=pool)
 
         for r in results:
             r["filter_mode"]       = filter_mode
@@ -319,18 +331,12 @@ class GameRecommender:
         return results[:k]
 
     def _filter_by_features(self, features: list, mode: str = "and") -> list:
-        """Return iloc indices for games matching steam feature constraints."""
-        if "steam_features" not in self.df.columns:
+        """Return iloc indices for games with the given features (tags + steam_features)."""
+        masks = [self._feature_masks[f] for f in features if f in self._feature_masks]
+        if not masks:
             return []
-
-        steam_col = self.df["steam_features"].fillna("").str.lower()
-        mask = None
-
-        for feature in features:
-            match = steam_col.str.contains(re.escape(feature.lower()), regex=True)
-            mask = match if mask is None else (mask & match if mode == "and" else mask | match)
-
-        return [] if mask is None else self.df.index[mask].tolist()
+        combined = np.logical_and.reduce(masks) if mode == "and" else np.logical_or.reduce(masks)
+        return np.flatnonzero(combined).tolist()
 
     # ── Explain / Batch ───────────────────────────────────────────────────────
 
@@ -346,26 +352,30 @@ class GameRecommender:
 
         idx1 = self._row_idx(game_id)
         idx2 = self._row_idx(similar_game_id)
-        sim = float(np.dot(self.embeddings[idx1], self.embeddings[idx2])) if idx1 is not None and idx2 is not None else 0.0
+        sim, cos = 0.0, 0.0
+        if idx1 is not None and idx2 is not None:
+            a, b = self.embeddings[idx1], self.embeddings[idx2]
+            sim = float(np.dot(a, b))
+            denom = float(np.linalg.norm(a) * np.linalg.norm(b))
+            cos = sim / denom if denom else 0.0
 
-        # Try LLM-powered explanation, fall back to template
-        try:
-            from llm_utils import generate_explanation
-            explanation = generate_explanation(g1, g2, shared, sim)
-        except ImportError:
-            explanation = (
-                f"'{g1['title']}' and '{g2['title']}' share {len(shared)} tags "
-                f"with a raw dot-product score of {sim:.2f}."
-            )
+        # LLM-powered explanation, template fallback
+        from llm_utils import generate_explanation, llm_status
+        explanation, source = generate_explanation(g1, g2, shared, sim, with_source=True)
 
-        return {
+        result = {
             "game":              g1["title"],
             "similar_game":      g2["title"],
-            "similarity_score":  round(sim, 4),
+            "similarity_score":  round(sim, 4),     # raw dot product (ranking score)
+            "cosine_similarity": round(cos, 4),     # 0-1 scale, used for the UI meter
             "shared_tags":       shared[:15],
             "tag_overlap_count": len(shared),
             "explanation":       explanation,
+            "explanation_source": source,
         }
+        if source == "fallback":
+            result["llm_error"] = llm_status()["last_error"]
+        return result
 
     def batch_recommend(self, game_ids: List[int], k: int = 10) -> dict:
         return {gid: self.get_recommendations(gid, k=k) for gid in game_ids}
